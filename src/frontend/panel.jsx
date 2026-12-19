@@ -68,7 +68,14 @@ function Panel() {
           <Text>This check uses invented people and equipment so you can see how Last Day works. Run a real check below to replace it.</Text>
         </SectionMessage>
       )}
-      {verdict && <Text>{verdict.message}</Text>}
+      {verdict?.state === 'blocked' ? (
+        <Text>
+          {verdict.blockers.length} item(s) are still attached to the departing employee. Clear them,
+          or record a named override with a reason below.
+        </Text>
+      ) : (
+        verdict && <Text>{verdict.message}</Text>
+      )}
       {verdict?.blockers?.length > 0 && (
         <Stack space="space.100">
           <Strong>Still attached:</Strong>
