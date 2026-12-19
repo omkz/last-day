@@ -1,6 +1,8 @@
 // Last Day backend: panel/global-page resolvers, the workflow validator,
 // and the Rovo agent actions. All decisions come from src/core/lastday.js.
-import Resolver from '@forge/resolver';
+import ResolverModule from '@forge/resolver';
+
+const Resolver = ResolverModule.default ?? ResolverModule;
 import {
   closeVerdict,
   demoSnapshot,

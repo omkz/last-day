@@ -2,7 +2,9 @@
 // Atlassian permissions apply and nobody sees more through Last Day than
 // they can already see. Every failure is reported, never swallowed: the
 // core turns a failed source into a blocker (fail closed).
-import api, { route } from '@forge/api';
+import apiModule, { route } from '@forge/api';
+
+const api = apiModule.default ?? apiModule;
 
 async function readJson(response, what) {
   if (!response.ok) {
