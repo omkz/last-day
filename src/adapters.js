@@ -117,3 +117,13 @@ export async function currentUser() {
   const me = await readJson(res, 'Reading your account');
   return { accountId: me.accountId, displayName: me.displayName };
 }
+
+export async function searchUsers(query) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/user/search?query=${query}&maxResults=${8}`);
+  const data = await readJson(res, 'Searching people');
+  return (Array.isArray(data) ? data : [])
+    .filter((u) => u.accountType !== 'app')
+    .map((u) => ({ accountId: u.accountId, displayName: u.displayName }));
+}

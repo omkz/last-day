@@ -17,6 +17,7 @@ import {
   fetchOpenIssues,
   fetchOwnedPages,
   postComment,
+  searchUsers,
 } from './adapters.js';
 import {
   appendAudit,
@@ -79,6 +80,16 @@ resolver.define('runCheck', async ({ payload }) => {
     detail: `${evaluateBlockers(snapshot).length} blocker(s) for ${snapshot.employee.displayName}`,
   });
   return stateFor(issueKey);
+});
+
+resolver.define('searchUsers', async ({ payload }) => {
+  const query = payload.query?.trim();
+  if (!query || query.length < 2) return { users: [] };
+  try {
+    return { users: await searchUsers(query) };
+  } catch (err) {
+    return { error: `Could not search people: ${err.message}` };
+  }
 });
 
 resolver.define('loadDemo', async ({ payload }) => {
@@ -158,6 +169,12 @@ resolver.define('addAsset', async ({ payload }) => {
     status: 'held',
   });
   await saveAssets(assets);
+  const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
+  await appendAudit({
+    action: 'asset-registered',
+    by: me.displayName,
+    detail: `${label.trim()} held by ${holderName?.trim() || holderAccountId.trim()}`,
+  });
   return { assets, audit: await getAudit() };
 });
 
@@ -194,8 +211,10 @@ export async function agentBlockers(payload) {
   const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return `Last Day has not checked ${issueKey} yet. Open the issue, use the Last Day panel, and run the check.`;
   if (verdict.blockers.length === 0) return `${issueKey} is clear. Nothing is still attached to ${snapshot.employee.displayName}.`;
-  const lines = verdict.blockers.map((b) => `- ${b.reason}`).join('\n');
-  return `${issueKey} cannot close yet. ${verdict.blockers.length} item(s) are still attached to ${snapshot.employee.displayName}:\n${lines}`;
+  const shown = verdict.blockers.slice(0, 20);
+  const lines = shown.map((b) => `- ${b.reason}`).join('\n');
+  const rest = verdict.blockers.length > shown.length ? `\n- …and ${verdict.blockers.length - shown.length} more in the Last Day panel.` : '';
+  return `${issueKey} cannot close yet. ${verdict.blockers.length} item(s) are still attached to ${snapshot.employee.displayName}:\n${lines}${rest}`;
 }
 
 export async function agentVerdict(payload) {

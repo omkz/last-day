@@ -150,3 +150,55 @@ test('blocked message lists every reason in plain words', () => {
   assert.match(verdict.message, /finance-approvers/);
   assert.match(verdict.message, /named override/);
 });
+
+test('routine product-access groups collapse, notable groups stay listed', () => {
+  const routine = Array.from({ length: 20 }, (_, i) => ({
+    id: `r${i}`,
+    name: `product-${i}-users-one-atlas`,
+  }));
+  const snap = {
+    ...empty,
+    groups: [
+      ...routine,
+      { id: 'a', name: 'site-admins' },
+      { id: 'b', name: 'finance-approvers' },
+      { id: 'dup', name: 'finance-approvers' },
+    ],
+  };
+  const blockers = evaluateBlockers(snap);
+  assert.equal(blockers.length, 3);
+  const summary = blockers.find((b) => b.type === 'group-summary');
+  assert.equal(summary.names.length, 20);
+  assert.match(summary.reason, /20 routine product-access groups/);
+  const plan = taskPlan(snap);
+  assert.equal(plan.length, 3);
+  assert.match(plan.find((t) => t.blockerId === 'routine-groups').description, /product-19-users/);
+});
+
+test('personal-space pages are not blockers', () => {
+  const snap = {
+    ...empty,
+    pages: [
+      { id: 'p1', title: 'My notes', spaceKey: '~557058abc' },
+      { id: 'p2', title: 'Runbook', spaceKey: 'OPS' },
+    ],
+  };
+  const blockers = evaluateBlockers(snap);
+  assert.equal(blockers.length, 1);
+  assert.match(blockers[0].reason, /Runbook/);
+});
+
+test('long blocked message is summarised, full list stays in blockers', () => {
+  const snap = {
+    ...empty,
+    openIssues: Array.from({ length: 30 }, (_, i) => ({
+      key: `OPS-${i + 1}`,
+      summary: 'Work',
+      status: 'To Do',
+    })),
+  };
+  const verdict = closeVerdict({ snapshot: snap, override: null, now: NOW });
+  assert.equal(verdict.blockers.length, 30);
+  assert.match(verdict.message, /and 18 more/);
+  assert.match(verdict.message, /full list is in the Last Day panel/);
+});

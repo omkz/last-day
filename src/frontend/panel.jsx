@@ -30,6 +30,7 @@ function Panel() {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [taskResults, setTaskResults] = useState([]);
+  const [people, setPeople] = useState([]);
 
   const apply = useCallback((result) => {
     if (result?.error) {
@@ -91,10 +92,46 @@ function Panel() {
       )}
 
       <Heading size="xsmall">Run the check</Heading>
+      <Text>Find the departing employee by name</Text>
+      <Textfield
+        value={displayName}
+        onChange={(e) => setDisplayName(e.target.value)}
+        placeholder="Start typing a name, e.g. Maya Chen"
+      />
+      <Button
+        isDisabled={busy !== '' || displayName.trim().length < 2}
+        onClick={() => {
+          setBusy('searchUsers');
+          setError('');
+          invoke('searchUsers', { query: displayName.trim() })
+            .then((r) => {
+              if (r?.error) setError(r.error);
+              setPeople(r?.users ?? []);
+              setBusy('');
+            })
+            .catch((e) => {
+              setError(String(e));
+              setBusy('');
+            });
+        }}
+      >
+        {busy === 'searchUsers' ? 'Searching…' : 'Search people'}
+      </Button>
+      {people.map((person) => (
+        <Button
+          key={person.accountId}
+          appearance="subtle"
+          onClick={() => {
+            setAccountId(person.accountId);
+            setDisplayName(person.displayName);
+            setPeople([]);
+          }}
+        >
+          {person.displayName}
+        </Button>
+      ))}
       <Text>Departing employee&apos;s Atlassian account ID</Text>
       <Textfield value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="e.g. 712020:abcd-1234" />
-      <Text>Their name (shown in the reasons)</Text>
-      <Textfield value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="e.g. Maya Chen" />
       <Button appearance="primary" isDisabled={busy !== ''} onClick={() => call('runCheck', { accountId, displayName })}>
         {busy === 'runCheck' ? 'Checking…' : 'Check what they still hold'}
       </Button>
