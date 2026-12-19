@@ -1,0 +1,111 @@
+modules:
+  jira:issuePanel:
+    - key: last-day-panel
+      resource: main/panel
+      resolver:
+        function: resolver
+      render: native
+      title: Last Day
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+  jira:globalPage:
+    - key: last-day-home
+      resource: main/global
+      resolver:
+        function: resolver
+      render: native
+      title: Last Day
+  jira:workflowValidator:
+    - key: last-day-close-validator
+      name: "Last Day: offboarding is clear"
+      description: Refuses the transition while the departing employee still holds equipment, access groups, open issues, or Confluence pages, unless a named override is recorded.
+      function: validate-close
+      projectTypes:
+        - company-managed
+  rovo:agent:
+    - key: last-day-agent
+      name: Last Day
+      description: Answers what a departing employee still holds and whether their offboarding can close.
+      prompt: |
+        You are Last Day, an assistant for HR and IT teams closing an
+        offboarding ticket in Jira Service Management.
+
+        Your job is to answer two questions from the stored Last Day check:
+        what is still attached to the departing employee, and whether the
+        offboarding can close. Always use the list-blockers or
+        close-verdict action with the issue key the user gives you. If the
+        user has not given an issue key, ask for one.
+
+        Rules you must never break:
+        - You only read. You never close an issue, revoke access, reassign
+          work, or record an override. Those are human decisions made in
+          the Last Day panel on the issue.
+        - Report blockers exactly as the action returns them. Do not soften,
+          summarise away, or invent items.
+        - If no check has run, say so and tell the user to run the check in
+          the Last Day panel first.
+      conversationStarters:
+        - "What does this departing employee still hold? Issue key:"
+        - "Can this offboarding close? Issue key:"
+      actions:
+        - list-blockers
+        - close-verdict
+  action:
+    - key: list-blockers
+      name: List blockers
+      function: agent-blockers
+      actionVerb: GET
+      description: Lists everything still attached to the departing employee on an offboarding issue, from the latest Last Day check.
+      inputs:
+        issueKey:
+          title: Offboarding issue key
+          type: string
+          required: true
+          description: The Jira issue key of the offboarding ticket, for example OPS-123.
+    - key: close-verdict
+      name: Close verdict
+      function: agent-verdict
+      actionVerb: GET
+      description: Says whether an offboarding issue may close, and why not if it may not.
+      inputs:
+        issueKey:
+          title: Offboarding issue key
+          type: string
+          required: true
+          description: The Jira issue key of the offboarding ticket, for example OPS-123.
+  scheduledTrigger:
+    - key: last-day-daily
+      function: daily-housekeeping
+      interval: day
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: validate-close
+      handler: index.validateClose
+    - key: agent-blockers
+      handler: index.agentBlockers
+    - key: agent-verdict
+      handler: index.agentVerdict
+    - key: daily-housekeeping
+      handler: index.dailyHousekeeping
+resources:
+  - key: main
+    path: src/frontend
+    entry:
+      panel: panel.jsx
+      global: global.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - manage:jira-configuration
+    - search:confluence
+    - read:page:confluence
+    - storage:app
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  # Run `forge register` once; it writes the real app id here.
+  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000

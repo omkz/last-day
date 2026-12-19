@@ -1,0 +1,117 @@
+// Live reads against Jira and Confluence, always as the signed-in user, so
+// Atlassian permissions apply and nobody sees more through Last Day than
+// they can already see. Every failure is reported, never swallowed: the
+// core turns a failed source into a blocker (fail closed).
+import api, { route } from '@forge/api';
+
+async function readJson(response, what) {
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw new Error(`${what} returned ${response.status}${text ? `: ${text.slice(0, 160)}` : ''}`);
+  }
+  return response.json();
+}
+
+export async function fetchGroups(accountId) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/user/groups?accountId=${accountId}`);
+  const data = await readJson(res, 'Reading access groups');
+  const list = Array.isArray(data) ? data : (data.values ?? []);
+  return list.map((g) => ({ id: g.groupId ?? g.name, name: g.name }));
+}
+
+export async function fetchOpenIssues(accountId) {
+  const jql = `assignee = "${accountId}" AND statusCategory != Done ORDER BY updated DESC`;
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=${50}&fields=${'summary,status'}`);
+  const data = await readJson(res, 'Reading open issues');
+  return (data.issues ?? []).map((issue) => ({
+    key: issue.key,
+    summary: issue.fields?.summary ?? '(no summary)',
+    status: issue.fields?.status?.name ?? 'Open',
+  }));
+}
+
+export async function fetchOwnedPages(accountId) {
+  // CQL: pages this person created. Page ownership transfer is a human step
+  // in Confluence; Last Day only lists what still points at them.
+  const cql = `type = page AND creator = "${accountId}" ORDER BY lastmodified DESC`;
+  const res = await api
+    .asUser()
+    .requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${25}&expand=${'space'}`);
+  const data = await readJson(res, 'Reading Confluence pages');
+  return (data.results ?? []).map((page) => ({
+    id: page.id,
+    title: page.title,
+    spaceKey: page.space?.key ?? '',
+  }));
+}
+
+export async function fetchIssue(issueKey) {
+  const res = await api
+    .asUser()
+    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=${'summary,project,issuetype'}`);
+  return readJson(res, 'Reading this issue');
+}
+
+async function subtaskTypeId(projectKey) {
+  const res = await api.asUser().requestJira(route`/rest/api/3/project/${projectKey}`);
+  const project = await readJson(res, 'Reading the project');
+  const subtask = (project.issueTypes ?? []).find((t) => t.subtask);
+  return subtask?.id ?? null;
+}
+
+const adf = (text) => ({
+  type: 'doc',
+  version: 1,
+  content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+});
+
+/** Create one subtask per planned task. Returns per-task results. */
+export async function createTasks(issueKey, plan) {
+  const issue = await fetchIssue(issueKey);
+  const projectKey = issue.fields?.project?.key;
+  const typeId = projectKey ? await subtaskTypeId(projectKey) : null;
+  const results = [];
+  for (const task of plan) {
+    try {
+      if (!typeId) throw new Error('This project has no sub-task type, so Last Day could not create the task.');
+      const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            project: { key: projectKey },
+            parent: { key: issueKey },
+            issuetype: { id: typeId },
+            summary: task.summary,
+            description: adf(task.description),
+            labels: ['last-day'],
+          },
+        }),
+      });
+      const created = await readJson(res, `Creating "${task.summary}"`);
+      results.push({ summary: task.summary, ok: true, key: created.key });
+    } catch (err) {
+      results.push({ summary: task.summary, ok: false, error: err.message });
+    }
+  }
+  return results;
+}
+
+export async function postComment(issueKey, text) {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue/${issueKey}/comment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ body: adf(text) }),
+  });
+  return readJson(res, 'Posting the summary comment');
+}
+
+export async function currentUser() {
+  const res = await api.asUser().requestJira(route`/rest/api/3/myself`);
+  const me = await readJson(res, 'Reading your account');
+  return { accountId: me.accountId, displayName: me.displayName };
+}
