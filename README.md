@@ -17,8 +17,10 @@ visible the whole time. The machine holds the line; a human makes the call.
 
 - **Check, on the issue.** The Last Day panel collects what the departing
   employee still holds: registered equipment, group memberships, open
-  issues assigned to them, and Confluence pages they created. If a source
-  cannot be read, that itself blocks the close. Last Day fails closed.
+  issues assigned to them, and Confluence pages they created. Routine
+  product-access groups are grouped into one blocker; groups that matter,
+  like site-admins, still show one by one. If a source cannot be read,
+  that itself blocks the close. Last Day fails closed.
 - **A gate, not a report.** A workflow validator refuses the close
   transition while blockers remain, and shows the list as the error.
   No check yet, or a check older than a day, is also refused, with
@@ -77,9 +79,9 @@ Then one manual step, because workflow rules belong to admins:
    created and a summary comment is posted.
 5. Record an override with a reason. Now the close transition succeeds,
    and the panel still shows the blockers and who accepted them.
-6. For a real check, enter a real employee's Atlassian account ID and run
-   **Check what they still hold**. Register equipment for them first under
-   Apps > Last Day if you want the equipment part to bite.
+6. For a real check, search the departing employee by name in the panel
+   and run **Check what they still hold**. Register equipment for them
+   first under Apps > Last Day if you want the equipment part to bite.
 7. In Rovo, pick the **Last Day** agent and ask what the employee still
    holds, giving the issue key.
 
@@ -87,7 +89,7 @@ Then one manual step, because workflow rules belong to admins:
 
 - `src/core/lastday.js` — the whole decision rule as pure functions:
   blocker evaluation, close verdict, override rules, task planning.
-  No Forge imports. `npm test` runs 12 unit tests against it.
+  No Forge imports. `npm test` runs 15 unit tests against it.
 - `src/adapters.js` — live reads as the signed-in user (groups, open
   issues, Confluence pages), sub-task creation, comments.
 - `src/store.js` — Forge KVS: equipment registry, per-issue check
