@@ -39,6 +39,7 @@ import {
   saveDemoOverride,
   getTaskLedger,
   saveTaskLedger,
+  withTaskLock,
 } from './store.js';
 
 const resolver = new Resolver();
@@ -159,10 +160,14 @@ defineIssueAction('clearDemo', async ({ payload }) => {
   return stateFor(payload.issueKey);
 });
 
-defineIssueAction('createTasks', async ({ payload, issue }) => {
-  const { issueKey } = payload;
+defineIssueAction('createTasks', ({ payload, issue }) =>
+  withTaskLock(issue.key, () => createMissingTasks(issue, payload.snapshotId)),
+);
+
+async function createMissingTasks(issue, snapshotId) {
+  const issueKey = issue.key;
   const { snapshot, plan: fullPlan } = await stateFor(issueKey);
-  if (!snapshot || snapshot.id !== payload.snapshotId) return { error: changedCheck };
+  if (!snapshot || snapshot.id !== snapshotId) return { error: changedCheck };
   if (fullPlan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
   const ledger = await getTaskLedger(issueKey);
   const employeeId = snapshot.employee.accountId;
@@ -196,7 +201,7 @@ defineIssueAction('createTasks', async ({ payload, issue }) => {
     }
   }
   return { results, ...(await stateFor(issueKey)) };
-});
+}
 
 defineIssueAction('recordOverride', async ({ payload }) => {
   const { issueKey, reason } = payload;

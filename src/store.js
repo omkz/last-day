@@ -53,3 +53,22 @@ export async function getDemoOverride(issueKey) { return (await kvs.get(demoOver
 export async function saveDemoOverride(issueKey, override) { await kvs.set(demoOverrideKey(issueKey), override); return override; }
 export async function getTaskLedger(issueKey) { return (await kvs.get(taskLedgerKey(issueKey))) ?? {}; }
 export async function saveTaskLedger(issueKey, ledger) { await kvs.set(taskLedgerKey(issueKey), ledger); return ledger; }
+
+// One writer per issue, including across independent Forge invocations.
+export async function withTaskLock(issueKey, work) {
+  const key = `lastday:task-lock:${issueKey}`;
+  try {
+    await kvs.set(key, true, {
+      keyPolicy: 'FAIL_IF_EXISTS',
+      ttl: { unit: 'MINUTES', value: 1 }, // Fallback if Forge stops the invocation.
+    });
+  } catch (error) {
+    if (!(await kvs.get(key))) throw error;
+    return { error: 'Sub-task creation is already in progress. Wait for it to finish, then reload the issue.' };
+  }
+  try {
+    return await work();
+  } finally {
+    await kvs.delete(key);
+  }
+}

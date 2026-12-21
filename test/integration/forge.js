@@ -21,7 +21,13 @@ export const kvs = {
   async get(key) {
     return structuredClone(storage.get(key));
   },
-  async set(key, value) {
+  async delete(key) {
+    storage.delete(key);
+  },
+  async set(key, value, options) {
+    if (options?.keyPolicy === 'FAIL_IF_EXISTS' && storage.has(key)) {
+      throw new Error('Key already exists');
+    }
     const json = JSON.stringify(value);
     if (Buffer.byteLength(json, 'utf8') > 240 * 1024) throw new Error('KVS value too large');
     storage.set(key, JSON.parse(json));

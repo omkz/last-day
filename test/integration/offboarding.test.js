@@ -1,7 +1,7 @@
 import { register } from 'node:module';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resetSite, site } from './forge.js';
+import { kvs, resetSite, site } from './forge.js';
 
 register('./loader.js', import.meta.url);
 const { handler, validateClose, agentVerdict, agentBlockers } = await import('../../src/index.js');
@@ -188,6 +188,33 @@ test('a stale panel cannot create tasks for items added by another check', async
   assert.equal(site.comments.length, 0);
   const { results } = await call('createTasks', { snapshotId: second.snapshot.id });
   assert.equal(results.length, 2);
+});
+
+test('two panels creating the same nine tasks produce one set and one comment', async () => {
+  const { snapshot } = await call('loadDemo');
+  const create = () => call('createTasks', { snapshotId: snapshot.id });
+  const attempts = await Promise.all([create(), create()]);
+  assert.equal(site.tasks.length, 9);
+  assert.equal(site.comments.length, 1);
+  assert.equal(attempts.filter(r => r.results?.length === 9).length, 1);
+  assert.match(attempts.find(r => r.error).error, /in progress/);
+  assert.ok((await create()).results.every(r => r.alreadyCreated));
+  assert.equal(site.tasks.length, 9);
+  assert.equal(site.comments.length, 1);
+});
+
+test('a failed ledger read releases the issue for another attempt', async t => {
+  const { snapshot } = await call('loadDemo');
+  const get = kvs.get;
+  t.mock.method(kvs, 'get', async key => {
+    if (key.startsWith('lastday:tasks:')) throw new Error('Ledger unavailable');
+    return get(key);
+  });
+  const create = () => call('createTasks', { snapshotId: snapshot.id });
+  await assert.rejects(create, /Ledger unavailable/);
+  assert.equal(site.tasks.length, 0);
+  kvs.get.mock.restore();
+  assert.equal((await create()).results.length, 9);
 });
 
 test('rechecking the same employee creates only new follow-up tasks', async () => {
