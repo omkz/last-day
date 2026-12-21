@@ -50,14 +50,18 @@ export async function fetchOwnedPages(accountId) {
   // CQL owner, not creator: a page already handed to a new owner is clear.
   const cql = `type = page AND owner = "${accountId}" ORDER BY lastmodified DESC`;
   const pages = [];
-  for (let start = 0; start < 2000; start += 100) {
-    const res = await api
-      .asUser()
-      .requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${100}&start=${start}&expand=${'space'}`);
+  let cursor;
+  for (let page = 0; page < 20; page += 1) {
+    const res = cursor
+      ? await api.asUser().requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${100}&cursor=${cursor}&expand=${'space'}`)
+      : await api.asUser().requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${100}&expand=${'space'}`);
     const data = await readJson(res, 'Reading Confluence pages');
     pages.push(...(data.results ?? []));
-    if ((data.results ?? []).length < 100) break;
-    if (start === 1900) throw new Error('More than 2000 owned pages; Last Day stopped rather than report an incomplete check.');
+    const next = data._links?.next;
+    if (!next) break;
+    cursor = new URL(next, 'https://example.atlassian.net').searchParams.get('cursor');
+    if (!cursor) break;
+    if (page === 19) throw new Error('More than 2000 owned pages; Last Day stopped rather than report an incomplete check.');
   }
   return pages.map((page) => ({
     id: page.id,
