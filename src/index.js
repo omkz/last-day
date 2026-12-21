@@ -47,13 +47,20 @@ async function stateFor(issueKey, preferDemo = false) {
   ]);
   // Demo data lives apart and never replaces a real check. The validator
   // uses the real snapshot when one exists; demo only drives a demo ticket.
-  const snapshot = preferDemo ? demo : (real ?? demo);
+  // Older versions stored the demo in the real slot; treat that as demo so
+  // an upgraded demo ticket still clears and overrides against one snapshot.
+  const realCheck = real && !real.demo ? real : null;
+  const demoCheck = demo ?? (real?.demo ? real : null);
+  const snapshot = preferDemo ? demoCheck : (realCheck ?? demoCheck);
   const override = snapshot?.demo ? demoOverride : realOverride;
   const verdict = closeVerdict({ snapshot, override, now: Date.now() });
   return { snapshot, override, verdict, summary: snapshot ? blockerSummary(snapshot) : [], plan: snapshot ? taskPlan(snapshot) : [] };
 }
 async function snapshotFor(issueKey, demo) {
-  return demo ? getDemoSnapshot(issueKey) : ((await getSnapshot(issueKey)) ?? getDemoSnapshot(issueKey));
+  const [real, demoCheck] = await Promise.all([getSnapshot(issueKey), getDemoSnapshot(issueKey)]);
+  const legacyDemo = real?.demo ? real : null;
+  if (demo) return demoCheck ?? legacyDemo;
+  return (real && !real.demo ? real : null) ?? demoCheck ?? legacyDemo;
 }
 
 resolver.define('getState', async ({ payload }) => stateFor(payload.issueKey));
