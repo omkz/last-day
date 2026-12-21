@@ -19,11 +19,11 @@ import {
   createTasks,
   readableIssue,
   currentUser,
+  fetchEmployee,
   fetchGroups,
   fetchOpenIssues,
   fetchOwnedPages,
   postComment,
-  searchUsers,
 } from './adapters.js';
 import {
   appendAudit,
@@ -108,10 +108,9 @@ function limitSnapshotSize(snapshot) {
 }
 
 defineIssueAction('runCheck', async ({ payload }) => {
-  const { issueKey, accountId, displayName } = payload;
-  if (!accountId?.trim()) {
-    return { error: 'Enter the departing employee\u2019s Atlassian account ID first. You can copy it from their profile, or load the fictional demo below.' };
-  }
+  const { issueKey, accountId } = payload;
+  const employee = await fetchEmployee(accountId).catch(() => null);
+  if (!employee) return { error: 'Could not verify the employee in Jira. Select a person and try again.' };
   const sourceErrors = [];
   const collect = async (source, fn) => {
     try {
@@ -122,17 +121,17 @@ defineIssueAction('runCheck', async ({ payload }) => {
     }
   };
   const [groups, openIssues, pages, assets] = await Promise.all([
-    collect('access groups', () => fetchGroups(accountId.trim())),
-    collect('open Jira issues', () => fetchOpenIssues(accountId.trim())),
-    collect('Confluence pages', () => fetchOwnedPages(accountId.trim())),
+    collect('access groups', () => fetchGroups(accountId)),
+    collect('open Jira issues', () => fetchOpenIssues(accountId)),
+    collect('Confluence pages', () => fetchOwnedPages(accountId)),
     getAssets(),
   ]);
   const snapshot = {
     id: randomUUID(),
     demo: false,
     checkedAt: Date.now(),
-    employee: { accountId: accountId.trim(), displayName: displayName?.trim() || accountId.trim() },
-    assets: assets.filter((a) => a.holderAccountId === accountId.trim()),
+    employee,
+    assets: assets.filter((a) => a.holderAccountId === accountId),
     groups,
     openIssues,
     pages,
@@ -148,16 +147,6 @@ defineIssueAction('runCheck', async ({ payload }) => {
     detail: `${evaluateBlockers(snapshot).length} blocker(s) for ${snapshot.employee.displayName}`,
   });
   return stateFor(issueKey);
-});
-
-resolver.define('searchUsers', async ({ payload }) => {
-  const query = payload.query?.trim();
-  if (!query || query.length < 2) return { users: [] };
-  try {
-    return { users: await searchUsers(query) };
-  } catch (err) {
-    return { error: `Could not search people: ${err.message}` };
-  }
 });
 
 defineIssueAction('loadDemo', async ({ payload }) => {
@@ -268,17 +257,17 @@ resolver.define('getRegistry', async () => (await requireRegistryAccess()) ?? ({
 
 resolver.define('addAsset', async ({ payload }) => {
   const denied = await requireRegistryAccess(); if (denied) return denied;
-  const { label, kind, holderAccountId, holderName } = payload;
-  if (!label?.trim() || !holderAccountId?.trim()) {
-    return { error: 'Give the item a label (for example "Laptop LT-1042") and the holder\u2019s account ID.' };
-  }
+  const { label, kind, holderAccountId } = payload;
+  if (!label?.trim()) return { error: 'Give the item a label, for example Laptop LT-1042.' };
+  const holder = await fetchEmployee(holderAccountId).catch(() => null);
+  if (!holder) return { error: 'Could not verify the holder in Jira. Select a person and try again.' };
   const assets = await getAssets();
   assets.push({
     id: randomUUID(),
     label: label.trim(),
     kind: kind?.trim() || 'equipment',
-    holderAccountId: holderAccountId.trim(),
-    holderName: holderName?.trim() || holderAccountId.trim(),
+    holderAccountId: holder.accountId,
+    holderName: holder.displayName,
     status: 'held',
   });
   await saveAssets(assets);
@@ -286,7 +275,7 @@ resolver.define('addAsset', async ({ payload }) => {
   await appendAudit({
     action: 'asset-registered',
     by: me.displayName,
-    detail: `${label.trim()} held by ${holderName?.trim() || holderAccountId.trim()}`,
+    detail: `${label.trim()} held by ${holder.displayName}`,
   });
   return { assets, audit: await getAudit() };
 });

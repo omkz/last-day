@@ -36,6 +36,10 @@ async function requestJira(url, { method = 'GET', body } = {}) {
   const path = url.pathname;
   if (method === 'GET') {
     if (path === '/rest/api/3/myself') return Response.json(site.user);
+    if (path === '/rest/api/3/user') {
+      if (url.searchParams.get('accountId') !== 'employee') return new Response(null, { status: 404 });
+      return Response.json({ accountId: 'employee', displayName: 'Maya', accountType: 'atlassian' });
+    }
     if (path === '/rest/api/3/user/groups') {
       return Response.json(site.groups[url.searchParams.get('accountId')] ?? []);
     }

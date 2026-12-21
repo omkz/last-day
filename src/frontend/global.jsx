@@ -8,6 +8,7 @@ import ForgeReconciler, {
   Strong,
   Text,
   Textfield,
+  UserPicker,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -16,7 +17,6 @@ function GlobalPage() {
   const [audit, setAudit] = useState([]);
   const [label, setLabel] = useState('');
   const [holderAccountId, setHolderAccountId] = useState('');
-  const [holderName, setHolderName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -36,7 +36,10 @@ function GlobalPage() {
 
   const call = (name, payload) => {
     setBusy(true);
-    invoke(name, payload).then(apply).catch((e) => {
+    invoke(name, payload).then(result => {
+      if (!result.error && name === 'addAsset') setLabel('');
+      apply(result);
+    }).catch((e) => {
       setError(String(e));
       setBusy(false);
     });
@@ -73,14 +76,16 @@ function GlobalPage() {
         </Text>
         <Text>Item label</Text>
         <Textfield value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Laptop LT-1042" />
-        <Text>Holder&apos;s Atlassian account ID</Text>
-        <Textfield value={holderAccountId} onChange={(e) => setHolderAccountId(e.target.value)} placeholder="e.g. 712020:abcd-1234" />
-        <Text>Holder&apos;s name</Text>
-        <Textfield value={holderName} onChange={(e) => setHolderName(e.target.value)} placeholder="e.g. Maya Chen" />
+        <UserPicker
+          name="holder"
+          label="Equipment holder"
+          placeholder="Search by name"
+          onChange={user => setHolderAccountId(user?.id ?? '')}
+        />
         <Button
           appearance="primary"
-          isDisabled={busy}
-          onClick={() => call('addAsset', { label, holderAccountId, holderName })}
+          isDisabled={busy || !label.trim() || !holderAccountId}
+          onClick={() => call('addAsset', { label, holderAccountId })}
         >
           Register item
         </Button>

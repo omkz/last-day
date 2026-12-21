@@ -8,6 +8,7 @@ import ForgeReconciler, {
   Strong,
   Text,
   Textfield,
+  UserPicker,
   useProductContext,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
@@ -29,11 +30,10 @@ function Panel() {
 function IssuePanel({ issueKey }) {
   const [state, setState] = useState(null);
   const [accountId, setAccountId] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [changingEmployee, setChangingEmployee] = useState(false);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [people, setPeople] = useState([]);
 
   const apply = useCallback((result) => {
     if (result?.error) {
@@ -42,6 +42,8 @@ function IssuePanel({ issueKey }) {
       setError('');
       setState(result);
       setReason('');
+      setAccountId('');
+      setChangingEmployee(false);
     }
     setBusy('');
   }, []);
@@ -102,7 +104,6 @@ function IssuePanel({ issueKey }) {
           <Text>{error}</Text>
         </SectionMessage>
       )}
-
     </Stack>
   );
 
@@ -118,67 +119,54 @@ function IssuePanel({ issueKey }) {
   return (
     <Stack space="space.200">
       {details}
-      <Heading size="xsmall">Run the check</Heading>
-      <Text>Find the departing employee by name</Text>
-      <Textfield
-        value={displayName}
-        onChange={(e) => setDisplayName(e.target.value)}
-        placeholder="Start typing a name, e.g. Maya Chen"
-      />
-      <Button
-        isDisabled={busy !== '' || displayName.trim().length < 2}
-        onClick={() => {
-          setBusy('searchUsers');
-          setError('');
-          invoke('searchUsers', { query: displayName.trim() })
-            .then((r) => {
-              if (r?.error) setError(r.error);
-              setPeople(r?.users ?? []);
-              setBusy('');
-            })
-            .catch((e) => {
-              setError(String(e));
-              setBusy('');
-            });
-        }}
-      >
-        {busy === 'searchUsers' ? 'Searching…' : 'Search people'}
-      </Button>
-      {people.map((person) => (
-        <Button
-          key={person.accountId}
-          appearance="subtle"
-          onClick={() => {
-            setAccountId(person.accountId);
-            setDisplayName(person.displayName);
-            setPeople([]);
-          }}
-        >
-          {person.displayName}
-        </Button>
-      ))}
-      <Text>Departing employee&apos;s Atlassian account ID</Text>
-      <Textfield value={accountId} onChange={(e) => setAccountId(e.target.value)} placeholder="e.g. 712020:abcd-1234" />
-      <Button appearance="primary" isDisabled={busy !== ''} onClick={() => call('runCheck', { accountId, displayName })}>
-        {busy === 'runCheck' ? 'Checking…' : 'Check what they still hold'}
-      </Button>
-      {state && !state.snapshot && (
-        <Button isDisabled={busy !== ''} onClick={() => call('loadDemo', {})}>
-          Load fictional demo
-        </Button>
+      {!state.snapshot || changingEmployee ? (
+        <Stack space="space.100">
+          <UserPicker
+            name="employee"
+            label="Departing employee"
+            placeholder="Search by name"
+            onChange={user => setAccountId(user?.id ?? '')}
+          />
+          <Button
+            appearance="primary"
+            isDisabled={busy !== '' || !accountId}
+            onClick={() => call('runCheck', { accountId })}
+          >
+            {busy === 'runCheck' ? 'Checking…' : 'Check what they still hold'}
+          </Button>
+          {changingEmployee ? (
+            <Button isDisabled={busy !== ''} onClick={() => { setChangingEmployee(false); setAccountId(''); }}>
+              Cancel
+            </Button>
+          ) : (
+            <Button isDisabled={busy !== ''} onClick={() => call('loadDemo', {})}>
+              Load fictional demo
+            </Button>
+          )}
+        </Stack>
+      ) : (
+        <Stack space="space.100">
+          {!state.snapshot.demo && (
+            <Button
+              appearance="primary"
+              isDisabled={busy !== ''}
+              onClick={() => call('runCheck', { accountId: state.snapshot.employee.accountId })}
+            >
+              {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
+            </Button>
+          )}
+          <Button isDisabled={busy !== ''} onClick={() => setChangingEmployee(true)}>
+            {state.snapshot.demo ? 'Start a real check' : 'Change employee'}
+          </Button>
+        </Stack>
       )}
-      {state?.snapshot && !state.snapshot.demo && (
-        <Button isDisabled={busy !== ''} onClick={() => call('runCheck', { accountId: state.snapshot.employee.accountId, displayName: state.snapshot.employee.displayName })}>
-          {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
-        </Button>
-      )}
-      {state?.snapshot?.demo && verdict?.state === 'blocked' && (
+      {!changingEmployee && state.snapshot?.demo && verdict?.state === 'blocked' && (
         <Button isDisabled={busy !== ''} onClick={() => call('clearDemo', {})}>
           Simulate everything handed over
         </Button>
       )}
 
-      {state?.plan?.length > 0 && (
+      {!changingEmployee && state.plan?.length > 0 && (
         <Stack space="space.100">
           <Heading size="xsmall">Follow-up tasks</Heading>
           <Text>Sub-tasks track the handover. Recheck once the work is done.</Text>
@@ -197,7 +185,7 @@ function IssuePanel({ issueKey }) {
         </Stack>
       )}
 
-      {verdict?.state === 'blocked' && (
+      {!changingEmployee && verdict?.state === 'blocked' && (
         <Stack space="space.100">
           <Heading size="xsmall">Override this check</Heading>
           <Text>

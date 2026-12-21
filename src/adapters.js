@@ -154,12 +154,10 @@ export async function currentUser() {
   return { accountId: me.accountId, displayName: me.displayName };
 }
 
-export async function searchUsers(query) {
-  const res = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/user/search?query=${query}&maxResults=${8}`);
-  const data = await readJson(res, 'Searching people');
-  return (Array.isArray(data) ? data : [])
-    .filter((u) => u.accountType !== 'app')
-    .map((u) => ({ accountId: u.accountId, displayName: u.displayName }));
+export async function fetchEmployee(accountId) {
+  if (typeof accountId !== 'string' || !accountId.trim()) return null;
+  const res = await api.asUser().requestJira(route`/rest/api/3/user?accountId=${accountId}`);
+  const user = await readJson(res, 'Looking up the employee');
+  if (user.accountId !== accountId || user.accountType === 'app' || !user.displayName) return null;
+  return { accountId: user.accountId, displayName: user.displayName };
 }

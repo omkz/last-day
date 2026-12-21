@@ -108,6 +108,24 @@ test('registry, return and override reject a regular user', async () => {
   await expectDecision('blocked', false);
 });
 
+test('equipment and checks use the Jira name for the selected account', async () => {
+  const { assets } = await call('addAsset', { ...equipment, holderName: 'Someone else' });
+  const { snapshot } = await call('runCheck', { ...employee, displayName: 'Someone else' });
+  assert.equal(assets[0].holderName, employee.displayName);
+  assert.deepEqual(snapshot.employee, employee);
+  assert.deepEqual(snapshot.assets, assets);
+});
+
+test('an unknown employee cannot replace a check or receive equipment', async () => {
+  const { snapshot } = await call('runCheck', employee);
+  for (const accountId of ['', 'unknown']) {
+    assert.ok((await call('runCheck', { accountId })).error);
+    assert.ok((await call('addAsset', { ...equipment, holderAccountId: accountId })).error);
+  }
+  assert.deepEqual((await call('getState')).snapshot, snapshot);
+  assert.deepEqual((await call('getRegistry')).assets, []);
+});
+
 test('returning a laptop clears the check after rechecking', async () => {
   const { assets } = await call('addAsset', equipment);
   await call('runCheck', employee);
