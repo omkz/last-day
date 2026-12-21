@@ -1,7 +1,7 @@
 import { register } from 'node:module';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resetSite, site } from './forge.js';
+import { kvs, resetSite, site } from './forge.js';
 
 register('./loader.js', import.meta.url);
 const { handler, validateClose, agentVerdict, agentBlockers } = await import('../../src/index.js');
@@ -43,8 +43,8 @@ test('new ticket refuses close, demo shows nine blockers, then clears', async ()
   const demo = await call('loadDemo');
   assert.equal(demo.verdict.blockers.length, 9);
   await expectDecision('blocked', false);
-  await call('createTasks', { demo: true });
-  await call('createTasks', { demo: true });
+  await call('createTasks', { snapshotId: demo.snapshot.id });
+  await call('createTasks', { snapshotId: demo.snapshot.id });
   assert.equal(site.tasks.length, 9);
   assert.ok(site.tasks.every(task => task.parent.key === issueKey));
   assert.equal(site.comments.length, 1);
@@ -175,13 +175,55 @@ test('a clean but expired check is rejected by both validator and Rovo', async (
   await expectDecision('stale-check', false);
 });
 
+test('a stale panel cannot create tasks for items added by another check', async () => {
+  await call('addAsset', equipment);
+  const first = await call('runCheck', employee);
+  await call('addAsset', { ...equipment, label: 'Badge' });
+  const second = await call('runCheck', employee);
+  for (const snapshotId of [first.snapshot.id, undefined]) {
+    const result = await call('createTasks', { snapshotId });
+    assert.match(result.error, /review the new list/);
+  }
+  assert.equal(site.tasks.length, 0);
+  assert.equal(site.comments.length, 0);
+  const { results } = await call('createTasks', { snapshotId: second.snapshot.id });
+  assert.equal(results.length, 2);
+});
+
+test('two panels creating the same nine tasks produce one set and one comment', async () => {
+  const { snapshot } = await call('loadDemo');
+  const create = () => call('createTasks', { snapshotId: snapshot.id });
+  const attempts = await Promise.all([create(), create()]);
+  assert.equal(site.tasks.length, 9);
+  assert.equal(site.comments.length, 1);
+  assert.equal(attempts.filter(r => r.results?.length === 9).length, 1);
+  assert.match(attempts.find(r => r.error).error, /in progress/);
+  assert.ok((await create()).results.every(r => r.alreadyCreated));
+  assert.equal(site.tasks.length, 9);
+  assert.equal(site.comments.length, 1);
+});
+
+test('a failed ledger read releases the issue for another attempt', async t => {
+  const { snapshot } = await call('loadDemo');
+  const get = kvs.get;
+  t.mock.method(kvs, 'get', async key => {
+    if (key.startsWith('lastday:tasks:')) throw new Error('Ledger unavailable');
+    return get(key);
+  });
+  const create = () => call('createTasks', { snapshotId: snapshot.id });
+  await assert.rejects(create, /Ledger unavailable/);
+  assert.equal(site.tasks.length, 0);
+  kvs.get.mock.restore();
+  assert.equal((await create()).results.length, 9);
+});
+
 test('rechecking the same employee creates only new follow-up tasks', async () => {
   site.issues = [issue(1)];
-  await call('runCheck', employee);
-  await call('createTasks');
+  const first = await call('runCheck', employee);
+  await call('createTasks', { snapshotId: first.snapshot.id });
   site.issues.push(issue(2));
-  await call('runCheck', employee);
-  const { results } = await call('createTasks');
+  const { snapshot } = await call('runCheck', employee);
+  const { results } = await call('createTasks', { snapshotId: snapshot.id });
   assert.equal(results[0].alreadyCreated, true);
   assert.deepEqual(results.map(r => r.key), ['TASK-1', 'TASK-2']);
   assert.equal(site.tasks.length, 2);
@@ -196,10 +238,10 @@ test('two pages with the same title keep distinct sub-task keys', async () => {
   site.confluence = () => Response.json({
     results: ['FIN', 'ENG'].map(id => ({ id, title: 'Onboarding', space: { key: id } })),
   });
-  await call('runCheck', employee);
-  const { results } = await call('createTasks');
+  const { snapshot } = await call('runCheck', employee);
+  const { results } = await call('createTasks', { snapshotId: snapshot.id });
   assert.deepEqual(results.map(r => r.key), ['TASK-1', 'TASK-2']);
-  assert.deepEqual((await call('createTasks')).results.map(r => r.key), ['TASK-1', 'TASK-2']);
+  assert.deepEqual((await call('createTasks', { snapshotId: snapshot.id })).results.map(r => r.key), ['TASK-1', 'TASK-2']);
   assert.equal(site.comments.length, 1);
 });
 
@@ -254,7 +296,7 @@ test('a stale demo tab cannot clear, override or create tasks after a real check
   const result = await call('clearDemo');
   assert.equal(result.verdict.state, 'blocked');
   assert.equal(result.snapshot.demo, false);
-  assert.ok((await call('createTasks', { demo: true })).error);
+  assert.ok((await call('createTasks', { snapshotId: demo.snapshot.id })).error);
   assert.ok((await call('recordOverride', { snapshotId: demo.snapshot.id, reason })).error);
   assert.equal(site.tasks.length, 0);
   assert.equal(site.comments.length, 0);

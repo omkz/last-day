@@ -183,7 +183,7 @@ function IssuePanel({ issueKey }) {
           <Heading size="xsmall">Follow-up tasks</Heading>
           <Text>Sub-tasks track the handover. Recheck once the work is done.</Text>
           {!allCreated && (
-            <Button isDisabled={busy !== ''} onClick={() => call('createTasks', { demo: snapshot.demo })}>
+            <Button isDisabled={busy !== ''} onClick={() => call('createTasks', { snapshotId: snapshot.id })}>
               {busy === 'createTasks' ? 'Creating…' : 'Create missing sub-tasks'}
             </Button>
           )}
