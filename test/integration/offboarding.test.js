@@ -109,6 +109,22 @@ test('rechecking the same employee creates only new follow-up tasks', async () =
   assert.equal(results[0].alreadyCreated, true);
   assert.deepEqual(results.map(r => r.key), ['TASK-1', 'TASK-2']);
   assert.equal(site.tasks.length, 2);
+  const comment = site.comments.at(-1).body.content[0].content[0].text;
+  assert.match(comment, /TASK-2/);
+  assert.doesNotMatch(comment, /TASK-1/);
+  const { audit } = await call('getRegistry');
+  assert.equal(audit.find(entry => entry.action === 'tasks-created').detail, 'Created 1 of 1 requested sub-tasks');
+});
+
+test('two pages with the same title keep distinct sub-task keys', async () => {
+  site.confluence = () => Response.json({
+    results: ['FIN', 'ENG'].map(id => ({ id, title: 'Onboarding', space: { key: id } })),
+  });
+  await call('runCheck', employee);
+  const { results } = await call('createTasks');
+  assert.deepEqual(results.map(r => r.key), ['TASK-1', 'TASK-2']);
+  assert.deepEqual((await call('createTasks')).results.map(r => r.key), ['TASK-1', 'TASK-2']);
+  assert.equal(site.comments.length, 1);
 });
 
 test('Jira pagination includes issues after the first 100', async () => {

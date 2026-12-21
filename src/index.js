@@ -166,31 +166,35 @@ resolver.define('createTasks', async ({ payload }) => {
   const fullPlan = taskPlan(snapshot);
   if (fullPlan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
   const ledger = await getTaskLedger(issueKey);
-  const ledgerKey = `${snapshot.employee.accountId}`;
-  const done = ledger[ledgerKey] ?? {};
-  const plan = fullPlan.filter((t) => !done[t.blockerId]);
-  if (plan.length === 0) {
-    return { results: fullPlan.map((t) => ({ summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true })), ...(await stateFor(issueKey)) };
-  }
-  const fresh = await createTasks(issueKey, plan);
-  fresh.forEach((r, i) => { if (r.ok) done[plan[i].blockerId] = r.key; });
-  ledger[ledgerKey] = done;
-  await saveTaskLedger(issueKey, ledger);
-  const bySummary = new Map(fresh.map((r) => [r.summary, r]));
-  const results = fullPlan.map((t) => bySummary.get(t.summary) ?? { summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true });
-  const created = results.filter((r) => r.ok);
-  const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
-  await appendAudit({
-    action: 'tasks-created',
-    issueKey,
-    by: me.displayName,
-    detail: `${created.length} of ${results.length} task(s) created`,
+  const employeeId = snapshot.employee.accountId;
+  const done = ledger[employeeId] ?? {};
+  const pending = fullPlan.filter(task => !done[task.blockerId]);
+  const fresh = pending.length ? await createTasks(issueKey, pending) : [];
+
+  // Page titles can repeat. Match each response to the blocker that requested it.
+  const byBlocker = new Map(pending.map((task, i) => [task.blockerId, fresh[i]]));
+  const results = fullPlan.map(task => byBlocker.get(task.blockerId) ?? {
+    summary: task.summary, ok: true, key: done[task.blockerId], alreadyCreated: true,
   });
-  if (created.length > 0) {
-    await postComment(
+
+  if (fresh.length) {
+    const created = fresh.filter(result => result.ok);
+    for (const [id, result] of byBlocker) {
+      if (result.ok) done[id] = result.key;
+    }
+    ledger[employeeId] = done;
+    await saveTaskLedger(issueKey, ledger);
+    const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
+    await appendAudit({
+      action: 'tasks-created',
       issueKey,
-      `Last Day created ${created.length} follow-up task(s) for this offboarding: ${created.map((r) => r.key).join(', ')}. This ticket stays open until the check comes back clear, or a named override is recorded.`,
-    ).catch(() => null);
+      by: me.displayName,
+      detail: `Created ${created.length} of ${pending.length} requested sub-tasks`,
+    });
+    if (created.length) {
+      const keys = created.map(result => result.key).join(', ');
+      await postComment(issueKey, `Last Day created ${keys}. Recheck after the handover.`).catch(() => null);
+    }
   }
   return { results, ...(await stateFor(issueKey)) };
 });
