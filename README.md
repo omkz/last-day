@@ -45,35 +45,38 @@ and require no Forge login. Each test starts with empty storage.
 Use the Jira walkthrough below to verify UI rendering, workflow configuration,
 site permissions and Rovo chat responses on an installed app.
 
-## Install
+## Install for evaluation
 
-You need Node 22 or newer and the Forge CLI.
+Use the installation link in the submission. As a site admin, install
+Last Day for **Jira and Confluence** on the same test site. A real check
+needs both. The fictional demo works without employee records or equipment.
+Enable Rovo on the site to try the agent.
 
-```bash
-npm install -g @forge/cli
-forge login            # your Atlassian account and API token
-cd last-day
-npm install
-forge register         # writes your app id into manifest.yml
-forge deploy
-forge install --demo-site
-```
+### Set up the close rule
 
-`forge install --demo-site` installs into a Forge demo site with Jira,
-Confluence, Jira Service Management, and Rovo. To install on your own site,
-run `forge install` and pick the site and product. Install for both Jira
-and Confluence so the page check can run.
+Use a dedicated **company-managed** workflow. The validator runs on every
+ticket that uses the selected transition, so avoid workflows shared with
+unrelated tickets or sub-tasks.
 
-Then one manual step, because workflow rules belong to admins:
+1. As a Jira admin, open **Settings → Work items → Workflows**. Find the
+   offboarding workflow and choose **••• → Edit**.
+2. Select the transition into **Done** or **Closed**. Under **Rules**,
+   select **Add → Validate details**. In the older editor, choose
+   **Validators → Add validator**.
+3. Add **Last Day: offboarding is clear**. Repeat for each transition
+   that can close the ticket. Publish the workflow.
 
-1. Open the offboarding project's workflow (company-managed projects only).
-2. Edit the transition that closes the ticket.
-3. Add the validator **"Last Day: offboarding is clear"**.
-4. Publish the workflow.
+Anyone who can view the ticket can see its saved check in the panel and
+through Rovo, including titles of work and pages found by the last person
+to run it. Restrict access to the offboarding project accordingly.
+Changing a check requires **Edit issues**. Real overrides and the equipment
+registry require membership in a group such as `offboarding-approvers`,
+`hr`, `people-ops` or `site-admins`.
 
 ## Try it as a judge
 
-Use a test project with the validator above. Start with a fresh issue.
+Start with a fresh issue using the workflow above. If it closes before a
+check, verify the workflow and the exact transition used by that issue.
 The demo data is fictional, but creating sub-tasks and posting comments
 on an installed site writes to Jira.
 
@@ -89,15 +92,34 @@ on an installed site writes to Jira.
    with a reason. The remaining items and approver should stay visible.
    Other Jira workflow rules may still prevent closing with open sub-tasks.
 6. For a real check, register a test laptop in **Apps > Last Day** with an
-   authorized account. Select its holder on a new ticket and run **Check
-   what they still hold**. Mark the laptop returned and click **Recheck**.
+   authorized account. Select the same person by name on a new ticket and
+   run **Check what they still hold**. Mark the laptop returned and click
+   **Recheck**.
    The laptop should disappear from the list even if other blockers remain.
+
+## Run a development copy
+
+From the repository root, install dependencies and sign in with the Forge
+CLI. Run `forge register` only for a new copy that needs its own app ID.
+Keep your existing registered ID when updating a development installation.
+
+```bash
+npm install -g @forge/cli
+npm install
+forge login
+forge register  # first setup of a new app only
+forge deploy -e development
+forge install --demo-site -e development
+```
+
+Choose Jira, then repeat the install command for Confluence on the same
+site. Follow the workflow setup above before testing the close rule.
 
 ## How it is built
 
 - `src/core/lastday.js` — the whole decision rule as pure functions:
   blocker evaluation, close verdict, override rules, task planning.
-  No Forge imports. `npm test` runs 18 unit tests against it.
+  No Forge imports.
 - `src/adapters.js` — live reads as the signed-in user (groups, open
   issues, Confluence pages), sub-task creation, comments.
 - `src/store.js` — Forge KVS: equipment registry, per-issue check

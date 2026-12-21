@@ -12,8 +12,34 @@ import ForgeReconciler, {
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
+function Setup() {
+  return (
+    <Stack space="space.100">
+      <Heading size="small">Set up the close rule</Heading>
+      <Text>Use a company-managed workflow dedicated to offboarding. The rule applies to every ticket using that transition.</Text>
+      <Text>1. In Jira, open Settings → Work items → Workflows. Edit the offboarding workflow.</Text>
+      <Text>2. Select the transition into Done or Closed. Under Rules, select Add → Validate details → Last Day: offboarding is clear.</Text>
+      <Text>3. Repeat for every closing transition, then publish the workflow.</Text>
+      <Heading size="small">Test the rule</Heading>
+      <Text>On a fresh test ticket, open Last Day and select <Strong>Load fictional demo</Strong>. Try closing it. Jira should refuse and list nine items.</Text>
+      <Text>Select <Strong>Simulate everything handed over</Strong> and try again. Last Day should now allow the transition.</Text>
+      <Text>For real checks, install Last Day in both Jira and Confluence. A failed page check blocks closure.</Text>
+    </Stack>
+  );
+}
+
 function GlobalPage() {
-  const [assets, setAssets] = useState([]);
+  return (
+    <Stack space="space.300">
+      <Heading size="medium">Last Day</Heading>
+      <Setup />
+      <Registry />
+    </Stack>
+  );
+}
+
+function Registry() {
+  const [assets, setAssets] = useState(null);
   const [audit, setAudit] = useState([]);
   const [label, setLabel] = useState('');
   const [holderAccountId, setHolderAccountId] = useState('');
@@ -45,35 +71,19 @@ function GlobalPage() {
     });
   };
 
+  if (!assets) return <Text>{error || 'Loading equipment registry…'}</Text>;
+
   return (
     <Stack space="space.300">
-      <Heading size="medium">Last Day</Heading>
-      <Text>
-        An offboarding ticket cannot close while the departing employee still holds equipment,
-        access groups, open issues, or Confluence pages — unless a named person records an
-        override with a reason. Open any offboarding issue and use the Last Day panel to run the check.
-      </Text>
-
-      <Stack space="space.100">
-        <Heading size="small">Setup checklist for admins</Heading>
-        <Text>1. Install Last Day on this site (Jira, and Confluence if you want page checks).</Text>
-        <Text>2. In the offboarding workflow, add the validator “Last Day: offboarding is clear” to the close transition. Company-managed projects only.</Text>
-        <Text>3. Register company equipment below, so the check knows who holds what.</Text>
-        <Text>4. Try it: open an issue, load the fictional demo in the panel, then try to close the issue. Jira refuses, with the reasons listed.</Text>
-      </Stack>
-
       {error && (
-        <SectionMessage appearance="error" title="That did not work">
+        <SectionMessage appearance="error" title="Could not update equipment">
           <Text>{error}</Text>
         </SectionMessage>
       )}
 
       <Stack space="space.100">
         <Heading size="small">Equipment registry</Heading>
-        <Text>
-          Last Day keeps its own simple list instead of guessing at your asset system.
-          Register each laptop, badge, or key against the person holding it.
-        </Text>
+        <Text>Register items here. After marking an item returned, run Recheck on the ticket.</Text>
         <Text>Item label</Text>
         <Textfield value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Laptop LT-1042" />
         <UserPicker
@@ -109,7 +119,6 @@ function GlobalPage() {
 
       <Stack space="space.100">
         <Heading size="small">Audit log</Heading>
-        <Text>Checks, task creation, returns, and overrides. Overrides name the person who decided.</Text>
         {audit.length === 0 && <Text>Nothing recorded yet.</Text>}
         {audit.map((entry, i) => (
           <Text key={i}>
