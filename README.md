@@ -44,6 +44,27 @@ visible the whole time. The machine holds the line; a human makes the call.
   fictional everywhere it appears, stored separately from real checks,
   and can be simulated as fully handed over to see a clear verdict.
 
+## Quick tests
+
+From the repository root, use Node 22 or 24. Run `npm install` once on a fresh
+checkout, then use this command after each change.
+
+```bash
+npm run test:all
+```
+
+- `npm test` runs the decision rules alone.
+- `npm run test:integration` runs the backend flows alone.
+- `npm run test:all` runs both suites. A failed assertion exits nonzero.
+
+The integration tests call the actual Forge resolver, validator, Rovo action
+handlers, adapters and storage code. Jira, Confluence and Forge KVS are
+simulated in memory. They use fictional people, make no network requests
+and require no Forge login. Each test starts with empty storage.
+
+Use the Jira walkthrough below to verify UI rendering, workflow configuration,
+site permissions and Rovo chat responses on an installed app.
+
 ## Install
 
 You need Node 22 or newer and the Forge CLI.
@@ -72,20 +93,25 @@ Then one manual step, because workflow rules belong to admins:
 
 ## Try it as a judge
 
-1. Open any issue in a company-managed project that has the validator on
-   its close transition.
-2. Open the **Last Day** panel and press **Load fictional demo instead**.
-   Nine blockers appear, each with its reason.
-3. Try to close the issue. Jira refuses and lists the reasons.
-4. Back in the panel, press **Create 9 follow-up task(s)**. Sub-tasks are
-   created and a summary comment is posted.
-5. Record an override with a reason. Now the close transition succeeds,
-   and the panel still shows the blockers and who accepted them.
-6. For a real check, search the departing employee by name in the panel
-   and run **Check what they still hold**. Register equipment for them
-   first under Apps > Last Day if you want the equipment part to bite.
-7. In Rovo, pick the **Last Day** agent and ask what the employee still
-   holds, giving the issue key.
+Use a test project with the validator above. Start with a fresh issue.
+The demo data is fictional, but creating sub-tasks and posting comments
+on an installed site writes to Jira.
+
+1. Open **Last Day** on the issue. Try closing before a check. Expect a refusal.
+2. Select **Load fictional demo instead**. Expect nine blockers. Closing
+   should still fail.
+3. In Rovo, select **Last Day** and ask “Can this offboarding close? HR-1”
+   using your issue key. Compare the answer with the panel.
+4. Select **Simulate everything handed over**. Check that the panel and
+   Rovo now agree the ticket is clear. Try closing it again.
+5. Optional, on a second fresh issue, load the demo and select **Create 9
+   follow-up task(s)** twice. Expect nine sub-tasks total. Record an override
+   with a reason. The remaining items and approver should stay visible.
+   Other Jira workflow rules may still prevent closing with open sub-tasks.
+6. For a real check, register a test laptop in **Apps > Last Day** with an
+   authorized account. Select its holder on a new ticket and run **Check
+   what they still hold**. Mark the laptop returned and click **Recheck**.
+   The laptop should disappear from the list even if other blockers remain.
 
 ## How it is built
 
