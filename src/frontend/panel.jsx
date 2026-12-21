@@ -21,8 +21,12 @@ const stateLabel = {
 };
 
 function Panel() {
-  const context = useProductContext();
-  const issueKey = context?.extension?.issue?.key;
+  const issueKey = useProductContext()?.extension?.issue?.key;
+  if (!issueKey) return <Text>Open this panel from an offboarding issue.</Text>;
+  return <IssuePanel key={issueKey} issueKey={issueKey} />;
+}
+
+function IssuePanel({ issueKey }) {
   const [state, setState] = useState(null);
   const [accountId, setAccountId] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -55,13 +59,13 @@ function Panel() {
     });
   };
 
-  if (!issueKey) return <Text>Open this panel from an offboarding issue.</Text>;
+  if (!state) return <Text>{error || 'Loading offboarding check…'}</Text>;
   const verdict = state?.verdict;
   const taskResults = state?.results ?? [];
   const allCreated = taskResults.length > 0 && taskResults.every(result => result.ok);
   const [label, appearance] = stateLabel[verdict?.state] ?? stateLabel['no-check'];
 
-  return (
+  const details = (
     <Stack space="space.200">
       <Heading size="small">Offboarding check</Heading>
       <Lozenge appearance={appearance}>{label}</Lozenge>
@@ -99,6 +103,21 @@ function Panel() {
         </SectionMessage>
       )}
 
+    </Stack>
+  );
+
+  if (!state.canEdit) {
+    return (
+      <Stack space="space.200">
+        {details}
+        <Text>You can view this check. Changes require permission to edit the issue.</Text>
+      </Stack>
+    );
+  }
+
+  return (
+    <Stack space="space.200">
+      {details}
       <Heading size="xsmall">Run the check</Heading>
       <Text>Find the departing employee by name</Text>
       <Textfield

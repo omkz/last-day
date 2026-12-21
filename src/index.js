@@ -15,7 +15,9 @@ import {
   clearedDemoSnapshot,
 } from './core/lastday.js';
 import {
+  canEditIssue,
   createTasks,
+  readableIssue,
   currentUser,
   fetchGroups,
   fetchOpenIssues,
@@ -67,7 +69,23 @@ async function snapshotFor(issueKey, demo) {
   return (real && !real.demo ? real : null) ?? demoCheck ?? legacyDemo;
 }
 
-resolver.define('getState', async ({ payload }) => stateFor(payload.issueKey));
+const accessError = 'Last Day could not verify access to this Jira issue. Check the issue key and your permissions.';
+
+function defineIssueAction(name, action) {
+  resolver.define(name, async ({ context, payload }) => {
+    const key = context.extension?.issue?.key;
+    if (!context.accountId || key !== payload.issueKey) return { error: accessError };
+    const issue = await readableIssue(key);
+    if (!issue) return { error: accessError };
+    const canEdit = await canEditIssue(key).catch(() => false);
+    if (!canEdit && name !== 'getState') {
+      return { error: 'You need permission to edit this issue to change the offboarding check.' };
+    }
+    return { ...(await action({ payload, issue })), canEdit };
+  });
+}
+
+defineIssueAction('getState', ({ issue }) => stateFor(issue.key));
 
 // Leave headroom under the 240 KiB KVS limit. UTF-8 byte length can be
 // considerably larger than the JS string length for names and titles.
@@ -89,7 +107,7 @@ function limitSnapshotSize(snapshot) {
   }
 }
 
-resolver.define('runCheck', async ({ payload }) => {
+defineIssueAction('runCheck', async ({ payload }) => {
   const { issueKey, accountId, displayName } = payload;
   if (!accountId?.trim()) {
     return { error: 'Enter the departing employee\u2019s Atlassian account ID first. You can copy it from their profile, or load the fictional demo below.' };
@@ -142,7 +160,7 @@ resolver.define('searchUsers', async ({ payload }) => {
   }
 });
 
-resolver.define('loadDemo', async ({ payload }) => {
+defineIssueAction('loadDemo', async ({ payload }) => {
   const real = await getSnapshot(payload.issueKey);
   if (real && !real.demo) {
     return { error: 'This issue already has a real check, so the fictional demo will not replace it. Use a fresh issue to try the demo.' };
@@ -153,14 +171,14 @@ resolver.define('loadDemo', async ({ payload }) => {
   return stateFor(payload.issueKey);
 });
 
-resolver.define('clearDemo', async ({ payload }) => {
+defineIssueAction('clearDemo', async ({ payload }) => {
   if (!(await snapshotFor(payload.issueKey, true))) return stateFor(payload.issueKey);
   await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
   await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
   return stateFor(payload.issueKey);
 });
 
-resolver.define('createTasks', async ({ payload }) => {
+defineIssueAction('createTasks', async ({ payload, issue }) => {
   const { issueKey } = payload;
   const snapshot = await snapshotFor(issueKey, payload.demo);
   if (!snapshot) return { error: 'Run the check first. There is no blocker list to turn into tasks yet.' };
@@ -170,7 +188,7 @@ resolver.define('createTasks', async ({ payload }) => {
   const employeeId = snapshot.employee.accountId;
   const done = ledger[employeeId] ?? {};
   const pending = fullPlan.filter(task => !done[task.blockerId]);
-  const fresh = pending.length ? await createTasks(issueKey, pending) : [];
+  const fresh = pending.length ? await createTasks(issue, pending) : [];
 
   // Page titles can repeat. Match each response to the blocker that requested it.
   const byBlocker = new Map(pending.map((task, i) => [task.blockerId, fresh[i]]));
@@ -200,7 +218,7 @@ resolver.define('createTasks', async ({ payload }) => {
   return { results, ...(await stateFor(issueKey)) };
 });
 
-resolver.define('recordOverride', async ({ payload }) => {
+defineIssueAction('recordOverride', async ({ payload }) => {
   const { issueKey, reason } = payload;
   const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return { error: 'Run the check first. An override accepts a specific blocker list, and there is none yet.' };
@@ -301,8 +319,9 @@ export async function validateClose(args) {
 // --- Rovo agent actions (read-only) ------------------------------------------
 
 export async function agentBlockers(payload) {
-  const issueKey = payload?.issueKey?.trim();
+  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
   if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123, and I will list what is still attached.';
+  if (!(await readableIssue(issueKey))) return accessError;
   const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return `Last Day has not checked ${issueKey} yet. Open the issue, use the Last Day panel, and run the check.`;
   const shown = verdict.blockers.slice(0, 20);
@@ -313,8 +332,9 @@ export async function agentBlockers(payload) {
 }
 
 export async function agentVerdict(payload) {
-  const issueKey = payload?.issueKey?.trim();
+  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
   if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123.';
+  if (!(await readableIssue(issueKey))) return accessError;
   const { verdict } = await stateFor(issueKey);
   return verdict.message;
 }

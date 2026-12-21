@@ -8,6 +8,8 @@ export function resetSite() {
     user: { accountId: 'agent', displayName: 'Rina' },
     groups: { agent: [{ groupId: 'g1', name: 'offboarding-approvers' }] },
     issues: [],
+    canRead: true,
+    canEdit: true,
     confluence: () => Response.json({ results: [] }),
     searches: [],
     tasks: [],
@@ -38,7 +40,12 @@ async function requestJira(url, { method = 'GET', body } = {}) {
       return Response.json(site.groups[url.searchParams.get('accountId')] ?? []);
     }
     if (path === '/rest/api/3/issue/HR-1') {
-      return Response.json({ fields: { project: { key: 'HR' } } });
+      if (!site.canRead) return new Response(null, { status: 404 });
+      return Response.json({ key: 'HR-1', fields: { project: { key: 'HR' } } });
+    }
+    if (path === '/rest/api/3/mypermissions' && url.searchParams.get('issueKey') === 'HR-1'
+        && url.searchParams.get('permissions') === 'EDIT_ISSUES') {
+      return Response.json({ permissions: { EDIT_ISSUES: { havePermission: site.canEdit } } });
     }
     if (path === '/rest/api/3/project/HR') {
       return Response.json({ issueTypes: [{ id: '7', subtask: true }] });

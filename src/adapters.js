@@ -72,11 +72,26 @@ export async function fetchOwnedPages(accountId) {
   }));
 }
 
-export async function fetchIssue(issueKey) {
+async function fetchIssue(issueKey) {
   const res = await api
     .asUser()
-    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=${'summary,project,issuetype'}`);
+    .requestJira(route`/rest/api/3/issue/${issueKey}?fields=${'project'}`);
   return readJson(res, 'Reading this issue');
+}
+
+// Jira applies issue security to the signed-in user. Never fall back to app access.
+export async function readableIssue(issueKey) {
+  if (typeof issueKey !== 'string' || !/^[A-Z][A-Z0-9_]*-\d+$/.test(issueKey)) return null;
+  const issue = await fetchIssue(issueKey).catch(() => null);
+  return issue?.key === issueKey ? issue : null;
+}
+
+export async function canEditIssue(issueKey) {
+  const res = await api.asUser().requestJira(
+    route`/rest/api/3/mypermissions?issueKey=${issueKey}&permissions=${'EDIT_ISSUES'}`,
+  );
+  const data = await readJson(res, 'Checking edit access');
+  return data.permissions?.EDIT_ISSUES?.havePermission === true;
 }
 
 async function subtaskTypeId(projectKey) {
@@ -93,8 +108,8 @@ const adf = (text) => ({
 });
 
 /** Create one subtask per planned task. Returns per-task results. */
-export async function createTasks(issueKey, plan) {
-  const issue = await fetchIssue(issueKey);
+export async function createTasks(issue, plan) {
+  const issueKey = issue.key;
   const projectKey = issue.fields?.project?.key;
   const typeId = projectKey ? await subtaskTypeId(projectKey) : null;
   const results = [];

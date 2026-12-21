@@ -52,6 +52,42 @@ test('new ticket refuses close, demo shows nine blockers, then clears', async ()
   await expectDecision('clear', true);
 });
 
+test('panel and Rovo require current access even when a saved check exists', async () => {
+  await call('loadDemo');
+  assert.match(await agentBlockers({ issueKey: 'hr-1' }), /Maya/);
+  site.canRead = false;
+  const denied = await call('getState');
+  assert.match(denied.error, /verify access/);
+  assert.equal(denied.snapshot, undefined);
+  assert.equal(await agentBlockers({ issueKey }), denied.error);
+  assert.equal(await agentVerdict({ issueKey }), denied.error);
+  assert.equal((await call('runCheck', employee)).error, denied.error);
+  assert.equal(site.searches.length, 0);
+  assert.equal((await validateClose({ issue: { key: issueKey } })).result, false);
+});
+
+test('the issue in the panel must match the Forge context', async () => {
+  const result = await handler({
+    call: { functionKey: 'loadDemo', payload: { issueKey } },
+    context: { extension: { issue: { key: 'HR-2' } } },
+  }, { principal: { accountId: site.user.accountId } });
+  assert.match(result.error, /verify access/);
+  await expectDecision('no-check', false);
+});
+
+test('read-only users can inspect checks but cannot change them', async () => {
+  const { snapshot } = await call('loadDemo');
+  site.canEdit = false;
+  assert.equal((await call('getState')).canEdit, false);
+  for (const action of ['loadDemo', 'clearDemo', 'runCheck', 'createTasks', 'recordOverride']) {
+    const result = await call(action, { ...employee, demo: true, snapshotId: snapshot.id, reason });
+    assert.match(result.error, /permission to edit/);
+  }
+  assert.equal(site.tasks.length, 0);
+  assert.equal(site.comments.length, 0);
+  await expectDecision('blocked', false);
+});
+
 test('a demo cannot replace a real check', async () => {
   site.issues = [issue(1)];
   await call('runCheck', employee);
