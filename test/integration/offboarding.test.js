@@ -15,9 +15,7 @@ const issue = (i, summary = 'Renew contract') => ({
 
 beforeEach((t) => {
   resetSite();
-  // Distinct check IDs even on a fast machine. No sleeps for expiry tests.
-  let now = Date.UTC(2026, 0, 1);
-  t.mock.method(Date, 'now', () => ++now);
+  t.mock.method(Date, 'now', () => Date.UTC(2026, 0, 1));
 });
 
 function call(functionKey, payload = {}) {
@@ -63,12 +61,12 @@ test('a demo cannot replace a real check', async () => {
 
 test('registry, return and override reject a regular user', async () => {
   const { assets } = await call('addAsset', equipment);
-  await call('runCheck', employee);
+  const { snapshot } = await call('runCheck', employee);
   site.user = { accountId: 'regular', displayName: 'Regular user' };
   assert.ok((await call('getRegistry')).error);
   assert.ok((await call('addAsset', equipment)).error);
   assert.ok((await call('markAssetReturned', { assetId: assets[0].id })).error);
-  assert.ok((await call('recordOverride', { reason })).error);
+  assert.match((await call('recordOverride', { reason, snapshotId: snapshot.id })).error, /Only HR/);
   site.user = { accountId: 'agent', displayName: 'Rina' };
   assert.deepEqual((await call('getRegistry')).assets, assets);
   await expectDecision('blocked', false);
@@ -85,12 +83,36 @@ test('returning a laptop clears the check after rechecking', async () => {
 
 test('Rovo and validator agree during override and after a new check', async () => {
   site.issues = [issue(1)];
-  await call('runCheck', employee);
-  await call('recordOverride', { reason });
+  const { snapshot } = await call('runCheck', employee);
+  await call('recordOverride', { reason, snapshotId: snapshot.id });
   await expectDecision('override', true);
   assert.match(await agentBlockers({ issueKey }), /OPS-1/);
   await call('runCheck', employee);
   await expectDecision('blocked', false);
+});
+
+test('an override only accepts the list the approver reviewed, even for simultaneous checks', async () => {
+  await call('addAsset', equipment);
+  const first = await call('runCheck', employee);
+  await call('addAsset', { ...equipment, label: 'Office badge' });
+  const second = await call('runCheck', employee);
+  assert.equal(second.verdict.blockers.length, 2);
+  for (const snapshotId of [undefined, first.snapshot.id]) {
+    const result = await call('recordOverride', { reason, snapshotId });
+    assert.match(result.error, /review the new list/);
+  }
+  assert.equal(site.comments.length, 0);
+  assert.equal((await call('getRegistry')).audit.some(e => e.action === 'override'), false);
+  await expectDecision('blocked', false);
+});
+
+test('demo overrides require a current, blocked check too', async () => {
+  const { snapshot } = await call('loadDemo');
+  await call('recordOverride', { reason, snapshotId: snapshot.id });
+  await expectDecision('override', true);
+  const cleared = await call('clearDemo');
+  assert.ok((await call('recordOverride', { reason, snapshotId: cleared.snapshot.id })).error);
+  await expectDecision('clear', true);
 });
 
 test('a clean but expired check is rejected by both validator and Rovo', async () => {
@@ -162,14 +184,14 @@ test('a failed Confluence request is reported and blocks closure', async () => {
 });
 
 test('a stale demo tab cannot clear, override or create tasks after a real check', async () => {
-  await call('loadDemo');
+  const demo = await call('loadDemo');
   site.issues = [issue(1)];
   await call('runCheck', employee);
   const result = await call('clearDemo');
   assert.equal(result.verdict.state, 'blocked');
   assert.equal(result.snapshot.demo, false);
   assert.ok((await call('createTasks', { demo: true })).error);
-  assert.ok((await call('recordOverride', { demo: true, reason })).error);
+  assert.ok((await call('recordOverride', { snapshotId: demo.snapshot.id, reason })).error);
   assert.equal(site.tasks.length, 0);
   assert.equal(site.comments.length, 0);
   await expectDecision('blocked', false);

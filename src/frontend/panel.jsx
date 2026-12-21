@@ -37,6 +37,7 @@ function Panel() {
     } else {
       setError('');
       setState(result);
+      setReason('');
     }
     setBusy('');
   }, []);
@@ -184,7 +185,7 @@ function Panel() {
             Jira records your name and reason. The override expires after seven days or on the next check.
           </Text>
           <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is it safe to close anyway?" />
-          <Button appearance="warning" isDisabled={busy !== ''} onClick={() => call('recordOverride', { reason, demo: state?.snapshot?.demo })}>
+          <Button appearance="warning" isDisabled={busy !== ''} onClick={() => call('recordOverride', { reason, snapshotId: state.snapshot.id })}>
             {busy === 'recordOverride' ? 'Recording…' : 'Record override'}
           </Button>
         </Stack>

@@ -1,5 +1,6 @@
 // Last Day backend: panel/global-page resolvers, the workflow validator,
 // and the Rovo agent actions. All decisions come from src/core/lastday.js.
+import { randomUUID } from 'node:crypto';
 import ResolverModule from '@forge/resolver';
 
 const Resolver = ResolverModule.default ?? ResolverModule;
@@ -109,7 +110,7 @@ resolver.define('runCheck', async ({ payload }) => {
     getAssets(),
   ]);
   const snapshot = {
-    id: `check-${Date.now()}`,
+    id: randomUUID(),
     demo: false,
     checkedAt: Date.now(),
     employee: { accountId: accountId.trim(), displayName: displayName?.trim() || accountId.trim() },
@@ -146,7 +147,7 @@ resolver.define('loadDemo', async ({ payload }) => {
   if (real && !real.demo) {
     return { error: 'This issue already has a real check, so the fictional demo will not replace it. Use a fresh issue to try the demo.' };
   }
-  const snapshot = demoSnapshot(Date.now());
+  const snapshot = { ...demoSnapshot(Date.now()), id: randomUUID() };
   await saveDemoSnapshot(payload.issueKey, snapshot);
   await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
   return stateFor(payload.issueKey);
@@ -201,8 +202,14 @@ resolver.define('createTasks', async ({ payload }) => {
 
 resolver.define('recordOverride', async ({ payload }) => {
   const { issueKey, reason } = payload;
-  const snapshot = await snapshotFor(issueKey, payload.demo);
+  const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return { error: 'Run the check first. An override accepts a specific blocker list, and there is none yet.' };
+  if (!payload.snapshotId || payload.snapshotId !== snapshot.id) {
+    return { error: 'This check has changed. Reload the issue and review the new list before approving.' };
+  }
+  if (verdict.state !== 'blocked') {
+    return { error: 'Only a current, blocked check can be overridden. Reload the issue to see its status.' };
+  }
   const me = await currentUser();
   if (!snapshot.demo) {
     const groups = await fetchGroups(me.accountId).catch(() => []);
@@ -249,7 +256,7 @@ resolver.define('addAsset', async ({ payload }) => {
   }
   const assets = await getAssets();
   assets.push({
-    id: `asset-${Date.now()}`,
+    id: randomUUID(),
     label: label.trim(),
     kind: kind?.trim() || 'equipment',
     holderAccountId: holderAccountId.trim(),
