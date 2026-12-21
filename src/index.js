@@ -41,7 +41,7 @@ import {
 
 const resolver = new Resolver();
 
-async function stateFor(issueKey, preferDemo = false) {
+async function stateFor(issueKey) {
   const [real, demo, realOverride, demoOverride] = await Promise.all([
     getSnapshot(issueKey), getDemoSnapshot(issueKey), getOverride(issueKey), getDemoOverride(issueKey),
   ]);
@@ -51,7 +51,7 @@ async function stateFor(issueKey, preferDemo = false) {
   // an upgraded demo ticket still clears and overrides against one snapshot.
   const realCheck = real && !real.demo ? real : null;
   const demoCheck = demo ?? (real?.demo ? real : null);
-  const snapshot = preferDemo ? demoCheck : (realCheck ?? demoCheck);
+  const snapshot = realCheck ?? demoCheck;
   const override = snapshot?.demo ? demoOverride : realOverride;
   const verdict = closeVerdict({ snapshot, override, now: Date.now() });
   return { snapshot, override, verdict, summary: snapshot ? blockerSummary(snapshot) : [], plan: snapshot ? taskPlan(snapshot) : [] };
@@ -59,6 +59,9 @@ async function stateFor(issueKey, preferDemo = false) {
 async function snapshotFor(issueKey, demo) {
   const [real, demoCheck] = await Promise.all([getSnapshot(issueKey), getDemoSnapshot(issueKey)]);
   const legacyDemo = real?.demo ? real : null;
+  // A panel can still show a demo after another tab has run a real check.
+  // Never translate a stale demo action into a write against the real check.
+  if (demo && real && !real.demo) return null;
   if (demo) return demoCheck ?? legacyDemo;
   return (real && !real.demo ? real : null) ?? demoCheck ?? legacyDemo;
 }
@@ -130,13 +133,14 @@ resolver.define('loadDemo', async ({ payload }) => {
   const snapshot = demoSnapshot(Date.now());
   await saveDemoSnapshot(payload.issueKey, snapshot);
   await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
-  return stateFor(payload.issueKey, true);
+  return stateFor(payload.issueKey);
 });
 
 resolver.define('clearDemo', async ({ payload }) => {
+  if (!(await snapshotFor(payload.issueKey, true))) return stateFor(payload.issueKey);
   await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
   await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
-  return stateFor(payload.issueKey, true);
+  return stateFor(payload.issueKey);
 });
 
 resolver.define('createTasks', async ({ payload }) => {
@@ -150,7 +154,7 @@ resolver.define('createTasks', async ({ payload }) => {
   const done = ledger[ledgerKey] ?? {};
   const plan = fullPlan.filter((t) => !done[t.blockerId]);
   if (plan.length === 0) {
-    return { results: fullPlan.map((t) => ({ summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true })), ...(await stateFor(issueKey, snapshot.demo)) };
+    return { results: fullPlan.map((t) => ({ summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true })), ...(await stateFor(issueKey)) };
   }
   const fresh = await createTasks(issueKey, plan);
   fresh.forEach((r, i) => { if (r.ok) done[plan[i].blockerId] = r.key; });
@@ -172,7 +176,7 @@ resolver.define('createTasks', async ({ payload }) => {
       `Last Day created ${created.length} follow-up task(s) for this offboarding: ${created.map((r) => r.key).join(', ')}. This ticket stays open until the check comes back clear, or a named override is recorded.`,
     ).catch(() => null);
   }
-  return { results, ...(await stateFor(issueKey, snapshot.demo)) };
+  return { results, ...(await stateFor(issueKey)) };
 });
 
 resolver.define('recordOverride', async ({ payload }) => {
@@ -205,7 +209,7 @@ resolver.define('recordOverride', async ({ payload }) => {
     issueKey,
     `Last Day override recorded by ${me.displayName}: "${made.override.reason}". The blockers stay listed in the Last Day panel and this decision expires in 7 days.`,
   ).catch(() => null);
-  return stateFor(issueKey, snapshot.demo);
+  return stateFor(issueKey);
 });
 
 // --- Asset registry (global page) -------------------------------------------

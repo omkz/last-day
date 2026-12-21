@@ -144,3 +144,17 @@ test('a failed Confluence request is reported and blocks closure', async () => {
   assert.deepEqual(plan, []);
   await expectDecision('blocked', false);
 });
+
+test('a stale demo tab cannot clear, override or create tasks after a real check', async () => {
+  await call('loadDemo');
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  const result = await call('clearDemo');
+  assert.equal(result.verdict.state, 'blocked');
+  assert.equal(result.snapshot.demo, false);
+  assert.ok((await call('createTasks', { demo: true })).error);
+  assert.ok((await call('recordOverride', { demo: true, reason })).error);
+  assert.equal(site.tasks.length, 0);
+  assert.equal(site.comments.length, 0);
+  await expectDecision('blocked', false);
+});
