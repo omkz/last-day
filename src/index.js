@@ -9,6 +9,9 @@ import {
   evaluateBlockers,
   makeOverride,
   taskPlan,
+  blockerSummary,
+  canOverride,
+  clearedDemoSnapshot,
 } from './core/lastday.js';
 import {
   createTasks,
@@ -28,14 +31,29 @@ import {
   saveAssets,
   saveOverride,
   saveSnapshot,
+  getDemoSnapshot,
+  saveDemoSnapshot,
+  getDemoOverride,
+  saveDemoOverride,
+  getTaskLedger,
+  saveTaskLedger,
 } from './store.js';
 
 const resolver = new Resolver();
 
-async function stateFor(issueKey) {
-  const [snapshot, override] = await Promise.all([getSnapshot(issueKey), getOverride(issueKey)]);
+async function stateFor(issueKey, preferDemo = false) {
+  const [real, demo, realOverride, demoOverride] = await Promise.all([
+    getSnapshot(issueKey), getDemoSnapshot(issueKey), getOverride(issueKey), getDemoOverride(issueKey),
+  ]);
+  // Demo data lives apart and never replaces a real check. The validator
+  // uses the real snapshot when one exists; demo only drives a demo ticket.
+  const snapshot = preferDemo ? demo : (real ?? demo);
+  const override = snapshot?.demo ? demoOverride : realOverride;
   const verdict = closeVerdict({ snapshot, override, now: Date.now() });
-  return { snapshot, override, verdict, plan: snapshot ? taskPlan(snapshot) : [] };
+  return { snapshot, override, verdict, summary: snapshot ? blockerSummary(snapshot) : [], plan: snapshot ? taskPlan(snapshot) : [] };
+}
+async function snapshotFor(issueKey, demo) {
+  return demo ? getDemoSnapshot(issueKey) : ((await getSnapshot(issueKey)) ?? getDemoSnapshot(issueKey));
 }
 
 resolver.define('getState', async ({ payload }) => stateFor(payload.issueKey));
@@ -94,18 +112,35 @@ resolver.define('searchUsers', async ({ payload }) => {
 
 resolver.define('loadDemo', async ({ payload }) => {
   const snapshot = demoSnapshot(Date.now());
-  await saveSnapshot(payload.issueKey, snapshot);
+  await saveDemoSnapshot(payload.issueKey, snapshot);
   await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
-  return stateFor(payload.issueKey);
+  return stateFor(payload.issueKey, true);
+});
+
+resolver.define('clearDemo', async ({ payload }) => {
+  await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
+  await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
+  return stateFor(payload.issueKey, true);
 });
 
 resolver.define('createTasks', async ({ payload }) => {
   const { issueKey } = payload;
-  const snapshot = await getSnapshot(issueKey);
+  const snapshot = await snapshotFor(issueKey, payload.demo);
   if (!snapshot) return { error: 'Run the check first. There is no blocker list to turn into tasks yet.' };
-  const plan = taskPlan(snapshot);
-  if (plan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
-  const results = await createTasks(issueKey, plan);
+  const fullPlan = taskPlan(snapshot);
+  if (fullPlan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
+  const ledger = await getTaskLedger(issueKey);
+  const done = ledger[snapshot.id] ?? {};
+  const plan = fullPlan.filter((t) => !done[t.blockerId]);
+  if (plan.length === 0) {
+    return { results: fullPlan.map((t) => ({ summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true })), ...(await stateFor(issueKey, snapshot.demo)) };
+  }
+  const fresh = await createTasks(issueKey, plan);
+  fresh.forEach((r, i) => { if (r.ok) done[plan[i].blockerId] = r.key; });
+  ledger[snapshot.id] = done;
+  await saveTaskLedger(issueKey, ledger);
+  const bySummary = new Map(fresh.map((r) => [r.summary, r]));
+  const results = fullPlan.map((t) => bySummary.get(t.summary) ?? { summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true });
   const created = results.filter((r) => r.ok);
   const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
   await appendAudit({
@@ -120,14 +155,20 @@ resolver.define('createTasks', async ({ payload }) => {
       `Last Day created ${created.length} follow-up task(s) for this offboarding: ${created.map((r) => r.key).join(', ')}. This ticket stays open until the check comes back clear, or a named override is recorded.`,
     ).catch(() => null);
   }
-  return { results, ...(await stateFor(issueKey)) };
+  return { results, ...(await stateFor(issueKey, snapshot.demo)) };
 });
 
 resolver.define('recordOverride', async ({ payload }) => {
   const { issueKey, reason } = payload;
-  const snapshot = await getSnapshot(issueKey);
+  const snapshot = await snapshotFor(issueKey, payload.demo);
   if (!snapshot) return { error: 'Run the check first. An override accepts a specific blocker list, and there is none yet.' };
   const me = await currentUser();
+  if (!snapshot.demo) {
+    const groups = await fetchGroups(me.accountId).catch(() => []);
+    if (!canOverride(groups)) {
+      return { error: 'Only HR, People Ops, an offboarding approver, or a site admin can record an override for a real offboarding.' };
+    }
+  }
   const made = makeOverride({
     byName: me.displayName,
     byAccountId: me.accountId,
@@ -136,7 +177,7 @@ resolver.define('recordOverride', async ({ payload }) => {
     now: Date.now(),
   });
   if (!made.ok) return { error: made.errors.join(' ') };
-  await saveOverride(issueKey, made.override);
+  if (snapshot.demo) await saveDemoOverride(issueKey, made.override); else await saveOverride(issueKey, made.override);
   await appendAudit({
     action: 'override',
     issueKey,
@@ -147,7 +188,7 @@ resolver.define('recordOverride', async ({ payload }) => {
     issueKey,
     `Last Day override recorded by ${me.displayName}: "${made.override.reason}". The blockers stay listed in the Last Day panel and this decision expires in 7 days.`,
   ).catch(() => null);
-  return stateFor(issueKey);
+  return stateFor(issueKey, snapshot.demo);
 });
 
 // --- Asset registry (global page) -------------------------------------------
@@ -198,8 +239,7 @@ export async function validateClose(args) {
   if (!issueKey) {
     return { result: false, errorMessage: 'Last Day could not tell which issue is closing, so it refused the transition. Run the Last Day check and try again.' };
   }
-  const [snapshot, override] = await Promise.all([getSnapshot(issueKey), getOverride(issueKey)]);
-  const verdict = closeVerdict({ snapshot, override, now: Date.now() });
+  const { verdict } = await stateFor(issueKey);
   return { result: verdict.allowed, errorMessage: verdict.message };
 }
 

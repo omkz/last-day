@@ -202,3 +202,24 @@ test('long blocked message is summarised, full list stays in blockers', () => {
   assert.match(verdict.message, /and 18 more/);
   assert.match(verdict.message, /full list is in the Last Day panel/);
 });
+
+import { blockerSummary, canOverride, clearedDemoSnapshot } from '../src/core/lastday.js';
+
+test('override still applies after check freshness window, until its own expiry', () => {
+  const snap = { ...empty, assets: [{ id: 'LT-1', label: 'Laptop LT-1', status: 'held' }] };
+  const { override } = makeOverride({ byName: 'Rina', reason: 'Laptop is in the post, tracking attached.', snapshotId: snap.id, now: NOW });
+  const verdict = closeVerdict({ snapshot: snap, override, now: NOW + SNAPSHOT_MAX_AGE_MS + 1000 });
+  assert.equal(verdict.allowed, true);
+  assert.equal(verdict.state, 'override');
+});
+
+test('category summary and cleared demo', () => {
+  assert.deepEqual(blockerSummary(demoSnapshot(NOW)).map((r) => r.count), [2, 3, 2, 2]);
+  assert.equal(closeVerdict({ snapshot: clearedDemoSnapshot(NOW), override: null, now: NOW }).state, 'clear');
+});
+
+test('only HR, approvers, or admins can override a real check', () => {
+  assert.equal(canOverride([{ name: 'site-admins' }]), true);
+  assert.equal(canOverride([{ name: 'hr-team' }]), true);
+  assert.equal(canOverride([{ name: 'jira-software-users' }]), false);
+});

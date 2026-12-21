@@ -6,7 +6,7 @@ the laptop.
 Last Day is a Forge app for Jira Service Management. It sits on the
 offboarding ticket and answers one question: is anything still attached to
 this employee? Equipment from a simple registry, access groups, open Jira
-issues, and Confluence pages they created. While the list is not empty, the
+issues, and Confluence pages they own. While the list is not empty, the
 close transition is refused, with every reason written out in plain words.
 
 Closing anyway is allowed, because real life is messy. But it takes a named
@@ -17,7 +17,7 @@ visible the whole time. The machine holds the line; a human makes the call.
 
 - **Check, on the issue.** The Last Day panel collects what the departing
   employee still holds: registered equipment, group memberships, open
-  issues assigned to them, and Confluence pages they created. Routine
+  issues assigned to them, and Confluence pages they own. Routine
   product-access groups are grouped into one blocker; groups that matter,
   like site-admins, still show one by one. If a source cannot be read,
   that itself blocks the close. Last Day fails closed.
@@ -27,11 +27,12 @@ visible the whole time. The machine holds the line; a human makes the call.
   instructions to run the check again.
 - **One click to clear the list.** Follow-up sub-tasks are created for each
   item: collect the equipment, remove the access, hand the work over.
+  Clicking again does not duplicate tasks for the same check.
   Last Day never revokes access itself; a site admin does that.
-- **Named override.** A person can accept the open items with a written
-  reason. It is recorded on the issue and in an audit log, tied to that
-  exact check, and expires after seven days. A new check needs a new
-  decision.
+- **Named override.** HR, People Ops, an offboarding approver, or a site
+  admin can accept the open items with a written reason. It is recorded
+  on the issue and in an audit log, tied to that exact check, and expires
+  after seven days. A new check needs a new decision.
 - **Equipment registry.** A deliberately simple list (Apps > Last Day):
   item, holder, returned or still out. No guessing at your asset system.
 - **Rovo agent.** Ask "What does this departing employee still hold?" with
@@ -40,7 +41,8 @@ visible the whole time. The machine holds the line; a human makes the call.
 - **Fictional demo.** One click loads invented data (a departing employee
   with a laptop, a badge, three access groups, two open issues, and two
   pages) so the refusal can be seen in under a minute. It is labelled
-  fictional everywhere it appears.
+  fictional everywhere it appears, stored separately from real checks,
+  and can be simulated as fully handed over to see a clear verdict.
 
 ## Install
 
@@ -89,7 +91,7 @@ Then one manual step, because workflow rules belong to admins:
 
 - `src/core/lastday.js` — the whole decision rule as pure functions:
   blocker evaluation, close verdict, override rules, task planning.
-  No Forge imports. `npm test` runs 15 unit tests against it.
+  No Forge imports. `npm test` runs 18 unit tests against it.
 - `src/adapters.js` — live reads as the signed-in user (groups, open
   issues, Confluence pages), sub-task creation, comments.
 - `src/store.js` — Forge KVS: equipment registry, per-issue check
@@ -109,8 +111,8 @@ leaves the site.
   works beats a clever integration that guesses.
 - Access is never revoked automatically. Removing someone from a group
   needs a site admin, so Last Day creates the task and re-checks after.
-- Confluence pages are found by creator. Pages someone owns but did not
-  create are not listed yet.
+- Confluence pages are found by current owner, so pages already handed
+  to a new owner do not block the close.
 - The validator must be attached to the workflow by an admin, and only
   works in company-managed projects. That is how Forge workflow rules work.
 - The check reads as the person who clicks, so it only sees what they can

@@ -77,6 +77,12 @@ function Panel() {
       ) : (
         verdict && <Text>{verdict.message}</Text>
       )}
+      {state?.snapshot && <Text>Last checked: {new Date(state.snapshot.checkedAt).toLocaleString()}</Text>}
+      {state?.summary?.length > 0 && (
+        <Stack space="space.050">
+          {state.summary.map((row) => <Text key={row.label}>{row.label}: {row.count} outstanding</Text>)}
+        </Stack>
+      )}
       {verdict?.blockers?.length > 0 && (
         <Stack space="space.100">
           <Strong>Still attached:</Strong>
@@ -138,12 +144,22 @@ function Panel() {
       <Button isDisabled={busy !== ''} onClick={() => call('loadDemo', {})}>
         Load fictional demo instead
       </Button>
+      {state?.snapshot && !state.snapshot.demo && (
+        <Button isDisabled={busy !== ''} onClick={() => call('runCheck', { accountId: state.snapshot.employee.accountId, displayName: state.snapshot.employee.displayName })}>
+          {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
+        </Button>
+      )}
+      {state?.snapshot?.demo && verdict?.state === 'blocked' && (
+        <Button isDisabled={busy !== ''} onClick={() => call('clearDemo', {})}>
+          Simulate everything handed over
+        </Button>
+      )}
 
       {state?.plan?.length > 0 && (
         <Stack space="space.100">
           <Heading size="xsmall">Clear the list</Heading>
           <Text>One sub-task per item: collect equipment, remove access, hand work over. Last Day never revokes access itself.</Text>
-          <Button isDisabled={busy !== ''} onClick={() => call('createTasks', {})}>
+          <Button isDisabled={busy !== ''} onClick={() => call('createTasks', { demo: state?.snapshot?.demo })}>
             {busy === 'createTasks' ? 'Creating…' : `Create ${state.plan.length} follow-up task(s)`}
           </Button>
           {taskResults.map((r) => (
@@ -162,7 +178,7 @@ function Panel() {
             on this issue and in the audit log. The blockers stay visible and the override expires in 7 days.
           </Text>
           <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is it safe to close anyway?" />
-          <Button appearance="warning" isDisabled={busy !== ''} onClick={() => call('recordOverride', { reason })}>
+          <Button appearance="warning" isDisabled={busy !== ''} onClick={() => call('recordOverride', { reason, demo: state?.snapshot?.demo })}>
             {busy === 'recordOverride' ? 'Recording…' : 'Record override under my name'}
           </Button>
         </Stack>

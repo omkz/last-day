@@ -6,6 +6,9 @@ const ASSETS_KEY = 'lastday:assets';
 const AUDIT_KEY = 'lastday:audit';
 const snapshotKey = (issueKey) => `lastday:snapshot:${issueKey}`;
 const overrideKey = (issueKey) => `lastday:override:${issueKey}`;
+const demoSnapshotKey = (issueKey) => `lastday:demo-snapshot:${issueKey}`;
+const demoOverrideKey = (issueKey) => `lastday:demo-override:${issueKey}`;
+const taskLedgerKey = (issueKey) => `lastday:tasks:${issueKey}`;
 
 export async function getAssets() {
   return (await kvs.get(ASSETS_KEY)) ?? [];
@@ -43,3 +46,10 @@ export async function appendAudit(entry) {
 export async function getAudit() {
   return (await kvs.get(AUDIT_KEY)) ?? [];
 }
+
+export async function getDemoSnapshot(issueKey) { return (await kvs.get(demoSnapshotKey(issueKey))) ?? null; }
+export async function saveDemoSnapshot(issueKey, snapshot) { await kvs.set(demoSnapshotKey(issueKey), snapshot); return snapshot; }
+export async function getDemoOverride(issueKey) { return (await kvs.get(demoOverrideKey(issueKey))) ?? null; }
+export async function saveDemoOverride(issueKey, override) { await kvs.set(demoOverrideKey(issueKey), override); return override; }
+export async function getTaskLedger(issueKey) { return (await kvs.get(taskLedgerKey(issueKey))) ?? {}; }
+export async function saveTaskLedger(issueKey, ledger) { await kvs.set(taskLedgerKey(issueKey), ledger); return ledger; }

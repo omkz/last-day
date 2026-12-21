@@ -25,11 +25,21 @@ export async function fetchGroups(accountId) {
 
 export async function fetchOpenIssues(accountId) {
   const jql = `assignee = "${accountId}" AND statusCategory != Done ORDER BY updated DESC`;
-  const res = await api
-    .asUser()
-    .requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=${50}&fields=${'summary,status'}`);
-  const data = await readJson(res, 'Reading open issues');
-  return (data.issues ?? []).map((issue) => ({
+  const issues = [];
+  let nextPageToken;
+  for (let page = 0; page < 20; page += 1) {
+    const res = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jql, maxResults: 100, fields: ['summary', 'status'], ...(nextPageToken ? { nextPageToken } : {}) }),
+    });
+    const data = await readJson(res, 'Reading open issues');
+    issues.push(...(data.issues ?? []));
+    nextPageToken = data.nextPageToken;
+    if (!nextPageToken || data.isLast) break;
+    if (page === 19) throw new Error('More than 2000 open issues; Last Day stopped rather than report an incomplete check.');
+  }
+  return issues.map((issue) => ({
     key: issue.key,
     summary: issue.fields?.summary ?? '(no summary)',
     status: issue.fields?.status?.name ?? 'Open',
@@ -37,14 +47,19 @@ export async function fetchOpenIssues(accountId) {
 }
 
 export async function fetchOwnedPages(accountId) {
-  // CQL: pages this person created. Page ownership transfer is a human step
-  // in Confluence; Last Day only lists what still points at them.
-  const cql = `type = page AND creator = "${accountId}" ORDER BY lastmodified DESC`;
-  const res = await api
-    .asUser()
-    .requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${25}&expand=${'space'}`);
-  const data = await readJson(res, 'Reading Confluence pages');
-  return (data.results ?? []).map((page) => ({
+  // CQL owner, not creator: a page already handed to a new owner is clear.
+  const cql = `type = page AND owner = "${accountId}" ORDER BY lastmodified DESC`;
+  const pages = [];
+  for (let start = 0; start < 2000; start += 100) {
+    const res = await api
+      .asUser()
+      .requestConfluence(route`/wiki/rest/api/content/search?cql=${cql}&limit=${100}&start=${start}&expand=${'space'}`);
+    const data = await readJson(res, 'Reading Confluence pages');
+    pages.push(...(data.results ?? []));
+    if ((data.results ?? []).length < 100) break;
+    if (start === 1900) throw new Error('More than 2000 owned pages; Last Day stopped rather than report an incomplete check.');
+  }
+  return pages.map((page) => ({
     id: page.id,
     title: page.title,
     spaceKey: page.space?.key ?? '',

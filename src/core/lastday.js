@@ -162,30 +162,32 @@ export function closeVerdict({ snapshot, override, now }) {
         'Last Day has not checked this offboarding yet. Open the Last Day panel on this issue, run the check, then try closing again.',
     };
   }
+  const blockers = evaluateBlockers(snapshot);
+  // A named override is a decision about this exact list and lasts 7 days,
+  // so it still applies after the 24-hour freshness window for new checks.
+  if (blockers.length > 0 && overrideIsValid(override, snapshot, now)) {
+    return {
+      allowed: true,
+      state: 'override',
+      blockers,
+      message: `${blockers.length} item(s) are still open, but ${override.byName || override.byAccountId} accepted them: "${override.reason}". The items stay listed in the Last Day panel.`,
+    };
+  }
   if (now - snapshot.checkedAt > SNAPSHOT_MAX_AGE_MS) {
     return {
       allowed: false,
       state: 'stale-check',
-      blockers: evaluateBlockers(snapshot),
+      blockers,
       message:
         'The last Last Day check is more than a day old, so it may be out of date. Run the check again in the Last Day panel, then try closing.',
     };
   }
-  const blockers = evaluateBlockers(snapshot);
   if (blockers.length === 0) {
     return {
       allowed: true,
       state: 'clear',
       blockers,
       message: 'Nothing is still attached to this employee. This offboarding can close.',
-    };
-  }
-  if (overrideIsValid(override, snapshot, now)) {
-    return {
-      allowed: true,
-      state: 'override',
-      blockers,
-      message: `${blockers.length} item(s) are still open, but ${override.byName || override.byAccountId} accepted them: "${override.reason}". The items stay listed in the Last Day panel.`,
     };
   }
   const shown = blockers.slice(0, 12);
@@ -284,4 +286,25 @@ export function demoSnapshot(now) {
     ],
     sourceErrors: [],
   };
+}
+
+export function blockerSummary(snapshot) {
+  const counts = { Equipment: 0, 'Access groups': 0, 'Jira tasks': 0, 'Confluence pages': 0, 'Check incomplete': 0 };
+  for (const b of evaluateBlockers(snapshot)) {
+    if (b.type === 'asset') counts.Equipment += 1;
+    else if (b.type === 'group' || b.type === 'group-summary') counts['Access groups'] += 1;
+    else if (b.type === 'issue') counts['Jira tasks'] += 1;
+    else if (b.type === 'page') counts['Confluence pages'] += 1;
+    else counts['Check incomplete'] += 1;
+  }
+  return Object.entries(counts).filter(([, n]) => n > 0).map(([label, count]) => ({ label, count }));
+}
+
+export function clearedDemoSnapshot(now) {
+  const snap = demoSnapshot(now);
+  return { ...snap, id: `demo-cleared-${now}`, assets: snap.assets.map((a) => ({ ...a, status: 'returned' })), groups: [], openIssues: [], pages: [] };
+}
+
+export function canOverride(groups = []) {
+  return groups.some((g) => /(^|[-_ ])(site-admins|administrators|org-admins|hr|human-resources|people-ops|offboarding-approvers)([-_ ]|$)/i.test(g.name ?? g));
 }
