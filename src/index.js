@@ -68,6 +68,26 @@ async function snapshotFor(issueKey, demo) {
 
 resolver.define('getState', async ({ payload }) => stateFor(payload.issueKey));
 
+// Leave headroom under the 240 KiB KVS limit. UTF-8 byte length can be
+// considerably larger than the JS string length for names and titles.
+function limitSnapshotSize(snapshot) {
+  const fits = () => Buffer.byteLength(JSON.stringify(snapshot), 'utf8') <= 220000;
+  if (fits()) return;
+  snapshot.sourceErrors.push({
+    source: 'full blocker list',
+    message: 'the list is too large to store in full. Resolve the items shown and recheck',
+  });
+  snapshot.openIssues = snapshot.openIssues.slice(0, 300);
+  snapshot.pages = snapshot.pages.slice(0, 300);
+  // A fixed item count alone cannot bound the stored size.
+  const lists = [snapshot.openIssues, snapshot.pages, snapshot.groups, snapshot.assets];
+  while (!fits()) {
+    const largest = lists.reduce((a, b) => a.length >= b.length ? a : b);
+    if (!largest.length) throw new Error('Check metadata exceeds the storage limit.');
+    largest.length = Math.floor(largest.length / 2);
+  }
+}
+
 resolver.define('runCheck', async ({ payload }) => {
   const { issueKey, accountId, displayName } = payload;
   if (!accountId?.trim()) {
@@ -99,11 +119,7 @@ resolver.define('runCheck', async ({ payload }) => {
     pages,
     sourceErrors,
   };
-  if (JSON.stringify(snapshot).length > 220000) {
-    snapshot.openIssues = snapshot.openIssues.slice(0, 300);
-    snapshot.pages = snapshot.pages.slice(0, 300);
-    snapshot.sourceErrors.push({ source: 'full blocker list', message: 'the list is too large to store in full, so Last Day keeps this ticket blocked until it is worked down and rechecked' });
-  }
+  limitSnapshotSize(snapshot);
   await saveSnapshot(issueKey, snapshot);
   const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
   await appendAudit({

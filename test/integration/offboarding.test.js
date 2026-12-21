@@ -158,3 +158,28 @@ test('a stale demo tab cannot clear, override or create tasks after a real check
   assert.equal(site.comments.length, 0);
   await expectDecision('blocked', false);
 });
+
+test('UTF-8 checks exceeding the storage limit keep closure blocked', async () => {
+  // A thousand such summaries fit the old character budget but not the byte budget.
+  site.issues = Array.from({ length: 1000 }, (_, i) => issue(i, '漢'.repeat(100)));
+  const { snapshot } = await call('runCheck', employee);
+  assert.ok(snapshot.openIssues.length < site.issues.length);
+  assert.ok(snapshot.sourceErrors.some(e => e.source === 'full blocker list'));
+  await expectDecision('blocked', false);
+});
+
+test('very long page titles still fit after a second size check', async () => {
+  site.confluence = params => {
+    const page = Number(params.get('cursor') ?? 0);
+    return Response.json({
+      results: Array.from({ length: 100 }, (_, i) => ({
+        id: String(page * 100 + i), title: '😀'.repeat(120), space: { key: 'OPS' },
+      })),
+      _links: page < 4 ? { next: '?cursor=' + (page + 1) } : {},
+    });
+  };
+  site.issues = Array.from({ length: 500 }, (_, i) => issue(i, '漢'.repeat(200)));
+  const { snapshot } = await call('runCheck', employee);
+  assert.ok(snapshot.sourceErrors.some(e => e.source === 'full blocker list'));
+  await expectDecision('blocked', false);
+});
