@@ -60,7 +60,9 @@ export async function fetchOwnedPages(accountId) {
     const next = data._links?.next;
     if (!next) break;
     cursor = new URL(next, 'https://example.atlassian.net').searchParams.get('cursor');
-    if (!cursor) break;
+    if (!cursor?.trim()) {
+      throw new Error('Confluence returned a next page without a cursor. Run the check again.');
+    }
     if (page === 19) throw new Error('More than 2000 owned pages; Last Day stopped rather than report an incomplete check.');
   }
   return pages.map((page) => ({

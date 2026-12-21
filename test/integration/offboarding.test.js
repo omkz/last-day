@@ -175,6 +175,16 @@ test('Confluence follows a cursor even after a short page and checks ownership',
   await expectDecision('blocked', false);
 });
 
+test('a Confluence next link without a usable cursor leaves the check incomplete', async () => {
+  for (const next of ['?start=100', '?cursor=', '?cursor=%20']) {
+    site.confluence = () => Response.json({ results: [], _links: { next } });
+    const { snapshot, plan } = await call('runCheck', employee);
+    assert.match(snapshot.sourceErrors[0].message, /cursor/);
+    assert.deepEqual(plan, []);
+    await expectDecision('blocked', false);
+  }
+});
+
 test('a failed Confluence request is reported and blocks closure', async () => {
   site.confluence = () => new Response('Unavailable', { status: 503 });
   const { snapshot, plan } = await call('runCheck', employee);
