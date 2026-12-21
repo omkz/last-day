@@ -1,0 +1,146 @@
+import { register } from 'node:module';
+import { beforeEach, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { resetSite, site } from './forge.js';
+
+register('./loader.js', import.meta.url);
+const { handler, validateClose, agentVerdict, agentBlockers } = await import('../../src/index.js');
+const issueKey = 'HR-1';
+const employee = { accountId: 'employee', displayName: 'Maya' };
+const equipment = { label: 'Laptop', holderAccountId: employee.accountId, holderName: employee.displayName };
+const reason = 'Laptop is on its way back by courier.';
+const issue = (i, summary = 'Renew contract') => ({
+  key: 'OPS-' + i, fields: { summary, status: { name: 'Open' } },
+});
+
+beforeEach((t) => {
+  resetSite();
+  // Distinct check IDs even on a fast machine. No sleeps for expiry tests.
+  let now = Date.UTC(2026, 0, 1);
+  t.mock.method(Date, 'now', () => ++now);
+});
+
+function call(functionKey, payload = {}) {
+  return handler({
+    call: { functionKey, payload: { issueKey, ...payload } },
+    context: { extension: { issue: { key: issueKey } } },
+  }, { principal: { accountId: site.user.accountId } });
+}
+
+async function expectDecision(state, allowed) {
+  const { verdict } = await call('getState');
+  assert.equal(verdict.state, state);
+  assert.equal(verdict.allowed, allowed);
+  const validation = await validateClose({ issue: { key: issueKey } });
+  assert.equal(validation.result, allowed);
+  assert.equal(await agentVerdict({ issueKey }), verdict.message);
+  if (state !== 'no-check') {
+    const list = await agentBlockers({ issueKey });
+    assert.ok(list.startsWith(verdict.message), list);
+  }
+}
+
+test('new ticket refuses close, demo shows nine blockers, then clears', async () => {
+  await expectDecision('no-check', false);
+  const demo = await call('loadDemo');
+  assert.equal(demo.verdict.blockers.length, 9);
+  await expectDecision('blocked', false);
+  await call('createTasks', { demo: true });
+  await call('createTasks', { demo: true });
+  assert.equal(site.tasks.length, 9);
+  assert.ok(site.tasks.every(task => task.parent.key === issueKey));
+  assert.equal(site.comments.length, 1);
+  await call('clearDemo');
+  await expectDecision('clear', true);
+});
+
+test('a demo cannot replace a real check', async () => {
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  assert.match((await call('loadDemo')).error, /real check/);
+  await expectDecision('blocked', false);
+});
+
+test('registry, return and override reject a regular user', async () => {
+  const { assets } = await call('addAsset', equipment);
+  await call('runCheck', employee);
+  site.user = { accountId: 'regular', displayName: 'Regular user' };
+  assert.ok((await call('getRegistry')).error);
+  assert.ok((await call('addAsset', equipment)).error);
+  assert.ok((await call('markAssetReturned', { assetId: assets[0].id })).error);
+  assert.ok((await call('recordOverride', { reason })).error);
+  site.user = { accountId: 'agent', displayName: 'Rina' };
+  assert.deepEqual((await call('getRegistry')).assets, assets);
+  await expectDecision('blocked', false);
+});
+
+test('returning a laptop clears the check after rechecking', async () => {
+  const { assets } = await call('addAsset', equipment);
+  await call('runCheck', employee);
+  await expectDecision('blocked', false);
+  await call('markAssetReturned', { assetId: assets[0].id });
+  await call('runCheck', employee);
+  await expectDecision('clear', true);
+});
+
+test('Rovo and validator agree during override and after a new check', async () => {
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  await call('recordOverride', { reason });
+  await expectDecision('override', true);
+  assert.match(await agentBlockers({ issueKey }), /OPS-1/);
+  await call('runCheck', employee);
+  await expectDecision('blocked', false);
+});
+
+test('a clean but expired check is rejected by both validator and Rovo', async () => {
+  const { snapshot } = await call('runCheck', employee);
+  Date.now.mock.mockImplementation(() => snapshot.checkedAt + 25 * 3600_000);
+  await expectDecision('stale-check', false);
+});
+
+test('rechecking the same employee creates only new follow-up tasks', async () => {
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  await call('createTasks');
+  site.issues.push(issue(2));
+  await call('runCheck', employee);
+  const { results } = await call('createTasks');
+  assert.equal(results[0].alreadyCreated, true);
+  assert.deepEqual(results.map(r => r.key), ['TASK-1', 'TASK-2']);
+  assert.equal(site.tasks.length, 2);
+});
+
+test('Jira pagination includes issues after the first 100', async () => {
+  site.issues = Array.from({ length: 101 }, (_, i) => issue(i + 1));
+  const { snapshot } = await call('runCheck', employee);
+  assert.deepEqual(site.searches.map(q => q.nextPageToken), [undefined, '100']);
+  assert.equal(snapshot.openIssues.length, 101);
+  assert.equal(snapshot.openIssues.at(-1).key, 'OPS-101');
+});
+
+test('Confluence follows a cursor even after a short page and checks ownership', async () => {
+  const calls = [];
+  site.confluence = params => {
+    calls.push(params);
+    return Response.json(params.has('cursor') ? {
+      results: [{ id: 'p2', title: 'Handbook', space: { key: 'OPS' } }],
+    } : {
+      results: [{ id: 'p1', title: 'Notes', space: { key: '~maya' } }],
+      _links: { next: '/rest/api/content/search?cursor=abc%2Bdef%3D' },
+    });
+  };
+  const { verdict } = await call('runCheck', employee);
+  assert.deepEqual(calls.map(q => q.get('cursor')), [null, 'abc+def=']);
+  assert.ok(calls.every(q => q.get('cql').includes('owner = "employee"')));
+  assert.deepEqual(verdict.blockers.map(b => b.id), ['p2']);
+  await expectDecision('blocked', false);
+});
+
+test('a failed Confluence request is reported and blocks closure', async () => {
+  site.confluence = () => new Response('Unavailable', { status: 503 });
+  const { snapshot, plan } = await call('runCheck', employee);
+  assert.match(snapshot.sourceErrors[0].message, /503/);
+  assert.deepEqual(plan, []);
+  await expectDecision('blocked', false);
+});
