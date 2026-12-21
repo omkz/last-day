@@ -18,5 +18,5 @@ What the app stores, inside your own Atlassian site using Forge storage:
 Checks read Jira and Confluence as the signed-in user who pressed the
 button, so the app only ever sees what that user can already see.
 
-Deleting the app from your site removes its stored data with it.
+Atlassian retains Forge app data for 28 days after uninstall so an accidental uninstall can be recovered, then deletes it.
 Questions: open an issue at https://github.com/omkz/last-day/issues
