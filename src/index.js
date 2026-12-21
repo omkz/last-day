@@ -58,16 +58,8 @@ async function stateFor(issueKey) {
   const verdict = closeVerdict({ snapshot, override, now: Date.now() });
   return { snapshot, override, verdict, plan: snapshot ? taskPlan(snapshot) : [] };
 }
-async function snapshotFor(issueKey, demo) {
-  const [real, demoCheck] = await Promise.all([getSnapshot(issueKey), getDemoSnapshot(issueKey)]);
-  const legacyDemo = real?.demo ? real : null;
-  // A panel can still show a demo after another tab has run a real check.
-  // Never translate a stale demo action into a write against the real check.
-  if (demo && real && !real.demo) return null;
-  if (demo) return demoCheck ?? legacyDemo;
-  return (real && !real.demo ? real : null) ?? demoCheck ?? legacyDemo;
-}
 
+const changedCheck = 'This check has changed. Reload the issue and review the new list before continuing.';
 const accessError = 'Last Day could not verify access to this Jira issue. Check the issue key and your permissions.';
 
 function defineIssueAction(name, action) {
@@ -160,7 +152,8 @@ defineIssueAction('loadDemo', async ({ payload }) => {
 });
 
 defineIssueAction('clearDemo', async ({ payload }) => {
-  if (!(await snapshotFor(payload.issueKey, true))) return stateFor(payload.issueKey);
+  const current = await stateFor(payload.issueKey);
+  if (!current.snapshot?.demo) return current;
   await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
   await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
   return stateFor(payload.issueKey);
@@ -168,9 +161,8 @@ defineIssueAction('clearDemo', async ({ payload }) => {
 
 defineIssueAction('createTasks', async ({ payload, issue }) => {
   const { issueKey } = payload;
-  const snapshot = await snapshotFor(issueKey, payload.demo);
-  if (!snapshot) return { error: 'Run the check first. There is no blocker list to turn into tasks yet.' };
-  const fullPlan = taskPlan(snapshot);
+  const { snapshot, plan: fullPlan } = await stateFor(issueKey);
+  if (!snapshot || snapshot.id !== payload.snapshotId) return { error: changedCheck };
   if (fullPlan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
   const ledger = await getTaskLedger(issueKey);
   const employeeId = snapshot.employee.accountId;
@@ -210,9 +202,7 @@ defineIssueAction('recordOverride', async ({ payload }) => {
   const { issueKey, reason } = payload;
   const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return { error: 'Run the check first. An override accepts a specific blocker list, and there is none yet.' };
-  if (!payload.snapshotId || payload.snapshotId !== snapshot.id) {
-    return { error: 'This check has changed. Reload the issue and review the new list before approving.' };
-  }
+  if (payload.snapshotId !== snapshot.id) return { error: changedCheck };
   if (verdict.state !== 'blocked') {
     return { error: 'Only a current, blocked check can be overridden. Reload the issue to see its status.' };
   }
