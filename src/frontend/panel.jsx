@@ -64,6 +64,8 @@ function Panel() {
     <Stack space="space.200">
       <Heading size="small">Last Day — can this offboarding close?</Heading>
       <Lozenge appearance={appearance}>{label}</Lozenge>
+      {state?.snapshot && <Strong>{state.snapshot.employee.displayName}</Strong>}
+      {state?.override && verdict?.state === 'override' && <Text>Override by {state.override.byName}, expires {new Date(state.override.expiresAt).toLocaleString()}.</Text>}
       {state?.snapshot?.demo && (
         <SectionMessage appearance="warning" title="Fictional demo data">
           <Text>This check uses invented people and equipment so you can see how Last Day works. Run a real check below to replace it.</Text>

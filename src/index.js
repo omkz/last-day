@@ -96,6 +96,11 @@ resolver.define('runCheck', async ({ payload }) => {
     pages,
     sourceErrors,
   };
+  if (JSON.stringify(snapshot).length > 220000) {
+    snapshot.openIssues = snapshot.openIssues.slice(0, 300);
+    snapshot.pages = snapshot.pages.slice(0, 300);
+    snapshot.sourceErrors.push({ source: 'full blocker list', message: 'the list is too large to store in full, so Last Day keeps this ticket blocked until it is worked down and rechecked' });
+  }
   await saveSnapshot(issueKey, snapshot);
   const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
   await appendAudit({
@@ -141,14 +146,15 @@ resolver.define('createTasks', async ({ payload }) => {
   const fullPlan = taskPlan(snapshot);
   if (fullPlan.length === 0) return { error: 'Nothing is blocked, so there are no tasks to create.' };
   const ledger = await getTaskLedger(issueKey);
-  const done = ledger[snapshot.id] ?? {};
+  const ledgerKey = `${snapshot.employee.accountId}`;
+  const done = ledger[ledgerKey] ?? {};
   const plan = fullPlan.filter((t) => !done[t.blockerId]);
   if (plan.length === 0) {
     return { results: fullPlan.map((t) => ({ summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true })), ...(await stateFor(issueKey, snapshot.demo)) };
   }
   const fresh = await createTasks(issueKey, plan);
   fresh.forEach((r, i) => { if (r.ok) done[plan[i].blockerId] = r.key; });
-  ledger[snapshot.id] = done;
+  ledger[ledgerKey] = done;
   await saveTaskLedger(issueKey, ledger);
   const bySummary = new Map(fresh.map((r) => [r.summary, r]));
   const results = fullPlan.map((t) => bySummary.get(t.summary) ?? { summary: t.summary, ok: true, key: done[t.blockerId], alreadyCreated: true });
@@ -203,10 +209,16 @@ resolver.define('recordOverride', async ({ payload }) => {
 });
 
 // --- Asset registry (global page) -------------------------------------------
+async function requireRegistryAccess() {
+  const me = await currentUser();
+  const groups = await fetchGroups(me.accountId).catch(() => []);
+  return canOverride(groups) ? null : { error: 'Only HR, People Ops, an offboarding approver, or a site admin can use the equipment registry and audit log.' };
+}
 
-resolver.define('getRegistry', async () => ({ assets: await getAssets(), audit: await getAudit() }));
+resolver.define('getRegistry', async () => (await requireRegistryAccess()) ?? ({ assets: await getAssets(), audit: await getAudit() }));
 
 resolver.define('addAsset', async ({ payload }) => {
+  const denied = await requireRegistryAccess(); if (denied) return denied;
   const { label, kind, holderAccountId, holderName } = payload;
   if (!label?.trim() || !holderAccountId?.trim()) {
     return { error: 'Give the item a label (for example "Laptop LT-1042") and the holder\u2019s account ID.' };
@@ -231,6 +243,7 @@ resolver.define('addAsset', async ({ payload }) => {
 });
 
 resolver.define('markAssetReturned', async ({ payload }) => {
+  const denied = await requireRegistryAccess(); if (denied) return denied;
   const assets = await getAssets();
   const asset = assets.find((a) => a.id === payload.assetId);
   if (asset) asset.status = 'returned';
