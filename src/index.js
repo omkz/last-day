@@ -118,6 +118,10 @@ resolver.define('searchUsers', async ({ payload }) => {
 });
 
 resolver.define('loadDemo', async ({ payload }) => {
+  const real = await getSnapshot(payload.issueKey);
+  if (real && !real.demo) {
+    return { error: 'This issue already has a real check, so the fictional demo will not replace it. Use a fresh issue to try the demo.' };
+  }
   const snapshot = demoSnapshot(Date.now());
   await saveDemoSnapshot(payload.issueKey, snapshot);
   await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
@@ -257,11 +261,11 @@ export async function agentBlockers(payload) {
   if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123, and I will list what is still attached.';
   const { snapshot, verdict } = await stateFor(issueKey);
   if (!snapshot) return `Last Day has not checked ${issueKey} yet. Open the issue, use the Last Day panel, and run the check.`;
-  if (verdict.blockers.length === 0) return `${issueKey} is clear. Nothing is still attached to ${snapshot.employee.displayName}.`;
   const shown = verdict.blockers.slice(0, 20);
   const lines = shown.map((b) => `- ${b.reason}`).join('\n');
   const rest = verdict.blockers.length > shown.length ? `\n- …and ${verdict.blockers.length - shown.length} more in the Last Day panel.` : '';
-  return `${issueKey} cannot close yet. ${verdict.blockers.length} item(s) are still attached to ${snapshot.employee.displayName}:\n${lines}${rest}`;
+  const list = lines ? `\n${lines}${rest}` : '';
+  return `${verdict.message}${verdict.state === 'blocked' ? '' : list}`;
 }
 
 export async function agentVerdict(payload) {
