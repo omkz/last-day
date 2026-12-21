@@ -12,6 +12,7 @@ import ForgeReconciler, {
   useProductContext,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
+import { groupBlockers } from '../core/lastday.js';
 
 const stateLabel = {
   'no-check': ['Not checked yet', 'default'],
@@ -20,6 +21,29 @@ const stateLabel = {
   override: ['Override recorded', 'inprogress'],
   clear: ['Clear to close', 'success'],
 };
+
+function blockerText(item) {
+  switch (item.type) {
+    case 'issue': return `${item.label} (${item.status})`;
+    case 'page': return item.spaceKey ? `${item.label} (${item.spaceKey})` : item.label;
+    case 'group-summary': return item.names.join(', ');
+    case 'check-incomplete': return item.reason;
+    default: return item.label;
+  }
+}
+
+function statusText(verdict, override) {
+  switch (verdict.state) {
+    case 'no-check':
+      return 'Select an employee to check equipment, access, Jira tasks and Confluence pages.';
+    case 'blocked':
+      return verdict.blockers.length === 1 ? '1 item needs attention.' : `${verdict.blockers.length} items need attention.`;
+    case 'override':
+      return `${override.byName} approved closing until ${new Date(override.expiresAt).toLocaleString()}. “${override.reason}”`;
+    default:
+      return verdict.message;
+  }
+}
 
 function Panel() {
   const issueKey = useProductContext()?.extension?.issue?.key;
@@ -49,7 +73,7 @@ function IssuePanel({ issueKey }) {
   }, []);
 
   useEffect(() => {
-    if (issueKey) invoke('getState', { issueKey }).then(apply).catch((e) => setError(String(e)));
+    invoke('getState', { issueKey }).then(apply).catch((e) => setError(String(e)));
   }, [issueKey, apply]);
 
   const call = (name, payload) => {
@@ -62,45 +86,33 @@ function IssuePanel({ issueKey }) {
   };
 
   if (!state) return <Text>{error || 'Loading offboarding check…'}</Text>;
-  const verdict = state?.verdict;
-  const taskResults = state?.results ?? [];
+  const { verdict, snapshot, override } = state;
+  const taskResults = state.results ?? [];
   const allCreated = taskResults.length > 0 && taskResults.every(result => result.ok);
-  const [label, appearance] = stateLabel[verdict?.state] ?? stateLabel['no-check'];
+  const [label, appearance] = stateLabel[verdict.state] ?? stateLabel['no-check'];
 
   const details = (
     <Stack space="space.200">
       <Heading size="small">Offboarding check</Heading>
       <Lozenge appearance={appearance}>{label}</Lozenge>
-      {state?.snapshot && <Strong>{state.snapshot.employee.displayName}</Strong>}
-      {state?.override && verdict?.state === 'override' && <Text>Override by {state.override.byName}, expires {new Date(state.override.expiresAt).toLocaleString()}.</Text>}
-      {state?.snapshot?.demo && (
+      {snapshot && <Text><Strong>{snapshot.employee.displayName}</Strong></Text>}
+      {snapshot && <Text>Last checked {new Date(snapshot.checkedAt).toLocaleString()}</Text>}
+      {snapshot?.demo && (
         <SectionMessage appearance="warning" title="Fictional demo data">
           <Text>The employee and equipment are fictional. Sub-tasks and comments are saved in Jira.</Text>
         </SectionMessage>
       )}
-      {verdict?.state === 'blocked' ? (
-        <Text>
-          {verdict.blockers.length === 1 ? '1 item needs attention.' : `${verdict.blockers.length} items need attention.`}
-        </Text>
-      ) : (
-        verdict && <Text>{verdict.message}</Text>
-      )}
-      {state?.snapshot && <Text>Last checked: {new Date(state.snapshot.checkedAt).toLocaleString()}</Text>}
-      {state?.summary?.length > 0 && (
-        <Stack space="space.050">
-          {state.summary.map((row) => <Text key={row.label}>{row.label}: {row.count} outstanding</Text>)}
-        </Stack>
-      )}
-      {verdict?.blockers?.length > 0 && (
-        <Stack space="space.100">
-          <Strong>Still attached:</Strong>
-          {verdict.blockers.map((b) => (
-            <Text key={`${b.type}-${b.id}`}>• {b.reason}</Text>
+      <Text>{statusText(verdict, override)}</Text>
+      {groupBlockers(verdict.blockers).map(({ label, items }) => (
+        <Stack key={label} space="space.050">
+          <Heading size="xsmall">{`${label} (${items.length})`}</Heading>
+          {items.map(item => (
+            <Text key={`${item.type}-${item.id}`}>• {blockerText(item)}</Text>
           ))}
         </Stack>
-      )}
+      ))}
       {error && (
-        <SectionMessage appearance="error" title="That did not work">
+        <SectionMessage appearance="error" title="Could not complete the action">
           <Text>{error}</Text>
         </SectionMessage>
       )}
@@ -119,7 +131,7 @@ function IssuePanel({ issueKey }) {
   return (
     <Stack space="space.200">
       {details}
-      {!state.snapshot || changingEmployee ? (
+      {!snapshot || changingEmployee ? (
         <Stack space="space.100">
           <UserPicker
             name="employee"
@@ -146,24 +158,24 @@ function IssuePanel({ issueKey }) {
         </Stack>
       ) : (
         <Stack space="space.100">
-          {!state.snapshot.demo && (
+          {!snapshot.demo && (
             <Button
               appearance="primary"
               isDisabled={busy !== ''}
-              onClick={() => call('runCheck', { accountId: state.snapshot.employee.accountId })}
+              onClick={() => call('runCheck', { accountId: snapshot.employee.accountId })}
             >
               {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
             </Button>
           )}
+          {snapshot.demo && verdict.state === 'blocked' && (
+            <Button appearance="primary" isDisabled={busy !== ''} onClick={() => call('clearDemo', {})}>
+              Simulate everything handed over
+            </Button>
+          )}
           <Button isDisabled={busy !== ''} onClick={() => setChangingEmployee(true)}>
-            {state.snapshot.demo ? 'Start a real check' : 'Change employee'}
+            {snapshot.demo ? 'Start a real check' : 'Change employee'}
           </Button>
         </Stack>
-      )}
-      {!changingEmployee && state.snapshot?.demo && verdict?.state === 'blocked' && (
-        <Button isDisabled={busy !== ''} onClick={() => call('clearDemo', {})}>
-          Simulate everything handed over
-        </Button>
       )}
 
       {!changingEmployee && state.plan?.length > 0 && (
@@ -171,7 +183,7 @@ function IssuePanel({ issueKey }) {
           <Heading size="xsmall">Follow-up tasks</Heading>
           <Text>Sub-tasks track the handover. Recheck once the work is done.</Text>
           {!allCreated && (
-            <Button isDisabled={busy !== ''} onClick={() => call('createTasks', { demo: state.snapshot.demo })}>
+            <Button isDisabled={busy !== ''} onClick={() => call('createTasks', { demo: snapshot.demo })}>
               {busy === 'createTasks' ? 'Creating…' : 'Create missing sub-tasks'}
             </Button>
           )}
@@ -185,14 +197,18 @@ function IssuePanel({ issueKey }) {
         </Stack>
       )}
 
-      {!changingEmployee && verdict?.state === 'blocked' && (
+      {!changingEmployee && verdict.state === 'blocked' && (
         <Stack space="space.100">
           <Heading size="xsmall">Override this check</Heading>
           <Text>
-            Jira records your name and reason. The override expires after seven days or on the next check.
+            Your approval expires after seven days or on the next check. Jira records your name and reason.
           </Text>
-          <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is it safe to close anyway?" />
-          <Button appearance="warning" isDisabled={busy !== ''} onClick={() => call('recordOverride', { reason, snapshotId: state.snapshot.id })}>
+          <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (at least 10 characters)" />
+          <Button
+            appearance="warning"
+            isDisabled={busy !== '' || reason.trim().length < 10}
+            onClick={() => call('recordOverride', { reason, snapshotId: snapshot.id })}
+          >
             {busy === 'recordOverride' ? 'Recording…' : 'Record override'}
           </Button>
         </Stack>

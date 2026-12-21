@@ -2,6 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   evaluateBlockers,
+  groupBlockers,
+  canOverride,
+  clearedDemoSnapshot,
   validateOverride,
   makeOverride,
   overrideIsValid,
@@ -169,6 +172,7 @@ test('routine product-access groups collapse, notable groups stay listed', () =>
   assert.equal(blockers.length, 3);
   const summary = blockers.find((b) => b.type === 'group-summary');
   assert.equal(summary.names.length, 20);
+  assert.equal(groupBlockers(blockers)[0].items.length, 3);
   assert.match(summary.reason, /20 routine product-access groups/);
   const plan = taskPlan(snap);
   assert.equal(plan.length, 3);
@@ -203,8 +207,6 @@ test('long blocked message is summarised, full list stays in blockers', () => {
   assert.match(verdict.message, /full list is in the Last Day panel/);
 });
 
-import { blockerSummary, canOverride, clearedDemoSnapshot } from '../src/core/lastday.js';
-
 test('override still applies after check freshness window, until its own expiry', () => {
   const snap = { ...empty, assets: [{ id: 'LT-1', label: 'Laptop LT-1', status: 'held' }] };
   const { override } = makeOverride({ byName: 'Rina', reason: 'Laptop is in the post, tracking attached.', snapshotId: snap.id, now: NOW });
@@ -213,8 +215,21 @@ test('override still applies after check freshness window, until its own expiry'
   assert.equal(verdict.state, 'override');
 });
 
-test('category summary and cleared demo', () => {
-  assert.deepEqual(blockerSummary(demoSnapshot(NOW)).map((r) => r.count), [2, 3, 2, 2]);
+test('panel groups every blocker once and puts incomplete checks first', () => {
+  const snapshot = demoSnapshot(NOW);
+  snapshot.sourceErrors.push({ source: 'inventory', message: 'unavailable' });
+  const blockers = evaluateBlockers(snapshot);
+  const groups = groupBlockers(blockers);
+  assert.deepEqual(groups.map(g => [g.label, g.items.length]), [
+    ['Check incomplete', 1], ['Equipment', 2], ['Access groups', 3], ['Jira tasks', 2], ['Confluence pages', 2],
+  ]);
+  assert.deepEqual(new Set(groups.flatMap(g => g.items)), new Set(blockers));
+  assert.equal(groups[3].items[0].status, 'In Progress');
+  assert.equal(groups[4].items[0].spaceKey, 'FIN');
+});
+
+test('a cleared demo has no panel groups and allows closing', () => {
+  assert.deepEqual(groupBlockers(evaluateBlockers(clearedDemoSnapshot(NOW))), []);
   assert.equal(closeVerdict({ snapshot: clearedDemoSnapshot(NOW), override: null, now: NOW }).state, 'clear');
 });
 

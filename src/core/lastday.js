@@ -81,6 +81,7 @@ export function evaluateBlockers(snapshot) {
       type: 'issue',
       id: issue.key,
       label: `${issue.key}: ${issue.summary}`,
+      status: issue.status,
       reason: `${issue.key} is still open (${issue.status}) and assigned to ${name}.`,
     });
   }
@@ -94,6 +95,7 @@ export function evaluateBlockers(snapshot) {
       type: 'page',
       id: page.id,
       label: page.title,
+      spaceKey: page.spaceKey,
       reason: `The Confluence page "${page.title}"${page.spaceKey ? ` (${page.spaceKey})` : ''} still belongs to ${name}. Hand it to a new owner.`,
     });
   }
@@ -288,16 +290,18 @@ export function demoSnapshot(now) {
   };
 }
 
-export function blockerSummary(snapshot) {
-  const counts = { Equipment: 0, 'Access groups': 0, 'Jira tasks': 0, 'Confluence pages': 0, 'Check incomplete': 0 };
-  for (const b of evaluateBlockers(snapshot)) {
-    if (b.type === 'asset') counts.Equipment += 1;
-    else if (b.type === 'group' || b.type === 'group-summary') counts['Access groups'] += 1;
-    else if (b.type === 'issue') counts['Jira tasks'] += 1;
-    else if (b.type === 'page') counts['Confluence pages'] += 1;
-    else counts['Check incomplete'] += 1;
-  }
-  return Object.entries(counts).filter(([, n]) => n > 0).map(([label, count]) => ({ label, count }));
+const categories = [
+  ['Check incomplete', ['check-incomplete']],
+  ['Equipment', ['asset']],
+  ['Access groups', ['group', 'group-summary']],
+  ['Jira tasks', ['issue']],
+  ['Confluence pages', ['page']],
+];
+
+export function groupBlockers(blockers) {
+  return categories
+    .map(([label, types]) => ({ label, items: blockers.filter(b => types.includes(b.type)) }))
+    .filter(group => group.items.length > 0);
 }
 
 export function clearedDemoSnapshot(now) {

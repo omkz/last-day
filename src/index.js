@@ -10,7 +10,6 @@ import {
   evaluateBlockers,
   makeOverride,
   taskPlan,
-  blockerSummary,
   canOverride,
   clearedDemoSnapshot,
 } from './core/lastday.js';
@@ -57,7 +56,7 @@ async function stateFor(issueKey) {
   const snapshot = realCheck ?? demoCheck;
   const override = snapshot?.demo ? demoOverride : realOverride;
   const verdict = closeVerdict({ snapshot, override, now: Date.now() });
-  return { snapshot, override, verdict, summary: snapshot ? blockerSummary(snapshot) : [], plan: snapshot ? taskPlan(snapshot) : [] };
+  return { snapshot, override, verdict, plan: snapshot ? taskPlan(snapshot) : [] };
 }
 async function snapshotFor(issueKey, demo) {
   const [real, demoCheck] = await Promise.all([getSnapshot(issueKey), getDemoSnapshot(issueKey)]);
