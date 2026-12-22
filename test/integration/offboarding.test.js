@@ -336,6 +336,20 @@ test('advisor uses the issue access check and needs a saved check', async () => 
   assert.equal(await agentHandover({ issueKey }), (await call('getState')).error);
 });
 
+test('each Rovo action requires an issue key and checks access before reading the result', async () => {
+  await call('loadDemo');
+  for (const action of [agentVerdict, agentHandover, agentBlockers]) {
+    assert.match(await action({ issueKey: '  ' }), /issue key/);
+    assert.equal(await action({ issueKey: ' hr-1 ' }), await action({ issueKey }));
+  }
+  site.canRead = false;
+  const denied = await call('getState');
+  assert.match(denied.error, /verify access/);
+  for (const action of [agentVerdict, agentHandover, agentBlockers]) {
+    assert.equal(await action({ issueKey: ' hr-1 ' }), denied.error);
+  }
+});
+
 test('demo shows 0, 67 and 100 percent with read-only advice at each stage', async () => {
   const demo = await call('loadDemo');
   assert.equal(demo.progress.percent, 0);
@@ -417,10 +431,13 @@ test('a real check ignores demo history and counts each group across the folding
   const demo = await call('loadDemo');
   site.groups.employee = [1, 2, 3, 4].map(n => ({ name: 'product-' + n + '-users' }));
   const first = await call('runCheck', employee);
+  assert.equal(first.verdict.blockers.length, 1);
+  assert.equal(first.plan.length, 1);
   assert.equal(first.progress.remaining, 4);
   assert.ok((await call('partialDemo', { snapshotId: demo.snapshot.id })).error);
   site.groups.employee.pop();
   const next = await call('runCheck', employee);
+  assert.equal(next.verdict.blockers.length, 3);
   assert.deepEqual(next.progress, { resolved: 1, remaining: 3, added: 0, percent: 25 });
 });
 

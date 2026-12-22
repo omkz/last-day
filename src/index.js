@@ -1,11 +1,7 @@
-// Last Day backend: panel/global-page resolvers, the workflow validator,
-// and the Rovo agent actions. All decisions come from src/core/lastday.js.
 import { randomUUID } from 'node:crypto';
 import ResolverModule from '@forge/resolver';
 import { advisorMessage, handoverProgress, partialDemoSnapshot, progressBaseline } from './core/handover.js';
 import { checkActivity, ticketTimeline } from './core/timeline.js';
-
-const Resolver = ResolverModule.default ?? ResolverModule;
 import {
   closeVerdict,
   SNAPSHOT_MAX_AGE_MS,
@@ -44,6 +40,7 @@ import {
   withTaskLock,
 } from './store.js';
 
+const Resolver = ResolverModule.default ?? ResolverModule;
 const resolver = new Resolver();
 
 async function stateFor(issueKey) {
@@ -268,7 +265,11 @@ defineIssueAction('recordOverride', async ({ payload }) => {
     now: Date.now(),
   });
   if (!made.ok) return { error: made.errors.join(' ') };
-  if (snapshot.demo) await saveDemoOverride(issueKey, made.override); else await saveOverride(issueKey, made.override);
+  if (snapshot.demo) {
+    await saveDemoOverride(issueKey, made.override);
+  } else {
+    await saveOverride(issueKey, made.override);
+  }
   await appendAudit({
     action: 'override',
     issueKey,
@@ -284,17 +285,21 @@ defineIssueAction('recordOverride', async ({ payload }) => {
   return stateFor(issueKey);
 });
 
-// --- Asset registry (global page) -------------------------------------------
 async function requireRegistryAccess() {
   const me = await currentUser();
   const groups = await fetchGroups(me.accountId).catch(() => []);
   return canOverride(groups) ? null : { error: 'Only HR, People Ops, an offboarding approver, or a site admin can use the equipment registry and audit log.' };
 }
 
-resolver.define('getRegistry', async () => (await requireRegistryAccess()) ?? ({ assets: await getAssets(), audit: await getAudit() }));
+resolver.define('getRegistry', async () => {
+  const denied = await requireRegistryAccess();
+  if (denied) return denied;
+  return { assets: await getAssets(), audit: await getAudit() };
+});
 
 resolver.define('addAsset', async ({ payload }) => {
-  const denied = await requireRegistryAccess(); if (denied) return denied;
+  const denied = await requireRegistryAccess();
+  if (denied) return denied;
   const { label, kind, holderAccountId } = payload;
   if (!label?.trim()) return { error: 'Give the item a label, for example Laptop LT-1042.' };
   const holder = await fetchEmployee(holderAccountId).catch(() => null);
@@ -319,7 +324,8 @@ resolver.define('addAsset', async ({ payload }) => {
 });
 
 resolver.define('markAssetReturned', async ({ payload }) => {
-  const denied = await requireRegistryAccess(); if (denied) return denied;
+  const denied = await requireRegistryAccess();
+  if (denied) return denied;
   const assets = await getAssets();
   const asset = assets.find((a) => a.id === payload.assetId);
   if (asset) asset.status = 'returned';
@@ -331,9 +337,7 @@ resolver.define('markAssetReturned', async ({ payload }) => {
 
 export const handler = resolver.getDefinitions();
 
-// --- Workflow validator ------------------------------------------------------
-// Attached by an admin to the close transition. Reads the stored snapshot
-// only: fast, deterministic, and fail-closed when no fresh check exists.
+// Evaluate the saved check at transition time so expired approvals cannot pass.
 export async function validateClose(args) {
   const issueKey = args?.issue?.key;
   if (!issueKey) {
@@ -343,39 +347,33 @@ export async function validateClose(args) {
   return { result: verdict.allowed, errorMessage: verdict.message };
 }
 
-// --- Rovo agent actions (read-only) ------------------------------------------
-
-export async function agentHandover(payload) {
-  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
-  if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123.';
-  if (!(await readableIssue(issueKey))) return accessError;
-  return advisorMessage(await stateFor(issueKey));
+// Rovo supplies a key, so check issue access before reading any saved data.
+async function readForAgent(payload, reply) {
+  const key = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
+  if (!key) return 'Enter the offboarding issue key, for example OPS-123.';
+  if (!(await readableIssue(key))) return accessError;
+  return reply(await stateFor(key), key);
 }
 
-export async function agentBlockers(payload) {
-  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
-  if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123, and I will list what is still attached.';
-  if (!(await readableIssue(issueKey))) return accessError;
-  const { snapshot, verdict } = await stateFor(issueKey);
-  if (!snapshot) return `Last Day has not checked ${issueKey} yet. Open the issue, use the Last Day panel, and run the check.`;
-  const shown = verdict.blockers.slice(0, 20);
-  const lines = shown.map((b) => `- ${b.reason}`).join('\n');
-  const rest = verdict.blockers.length > shown.length ? `\n- …and ${verdict.blockers.length - shown.length} more in the Last Day panel.` : '';
-  const list = lines ? `\n${lines}${rest}` : '';
-  return `${verdict.message}${verdict.state === 'blocked' ? '' : list}`;
+export async function agentHandover(payload) {
+  return readForAgent(payload, advisorMessage);
 }
 
 export async function agentVerdict(payload) {
-  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
-  if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123.';
-  if (!(await readableIssue(issueKey))) return accessError;
-  const { verdict } = await stateFor(issueKey);
-  return verdict.message;
+  return readForAgent(payload, ({ verdict }) => verdict.message);
 }
 
-// --- Daily housekeeping --------------------------------------------------------
-// Snapshots and overrides expire by rule in the core; this only leaves a
-// trace that the app is alive and reminds nobody. No writes to Jira.
-export async function dailyHousekeeping() {
-  console.log('Last Day housekeeping: expiry is enforced by the core rules on every read.');
+export async function agentBlockers(payload) {
+  return readForAgent(payload, ({ snapshot, verdict }, key) => {
+    if (!snapshot) return `Open the Last Day panel on ${key} and run the first check.`;
+    // A blocked verdict already includes the list. Other verdicts can still
+    // have outstanding items, for example after an override.
+    if (verdict.state === 'blocked' || !verdict.blockers.length) return verdict.message;
+
+    const shown = verdict.blockers.slice(0, 20);
+    const lines = shown.map(item => `- ${item.reason}`);
+    const remaining = verdict.blockers.length - shown.length;
+    if (remaining) lines.push(`- …and ${remaining} more in the Last Day panel.`);
+    return [verdict.message, ...lines].join('\n');
+  });
 }
