@@ -3,13 +3,13 @@
 import { randomUUID } from 'node:crypto';
 import ResolverModule from '@forge/resolver';
 import { advisorMessage, handoverProgress, partialDemoSnapshot, progressBaseline } from './core/handover.js';
+import { checkActivity, ticketTimeline } from './core/timeline.js';
 
 const Resolver = ResolverModule.default ?? ResolverModule;
 import {
   closeVerdict,
   SNAPSHOT_MAX_AGE_MS,
   demoSnapshot,
-  evaluateBlockers,
   makeOverride,
   taskPlan,
   canOverride,
@@ -82,7 +82,12 @@ function defineIssueAction(name, action) {
     if (!canEdit && name !== 'getState') {
       return { error: 'You need permission to edit this issue to change the offboarding check.' };
     }
-    return { ...(await action({ payload, issue, checkedBy: context.accountId })), canEdit };
+    const result = await action({ payload, issue, checkedBy: context.accountId });
+    if (result.error || !result.snapshot) return { ...result, canEdit };
+    // History belongs to the panel. A read failure must not change the
+    // closure decision or turn a completed action into a retry.
+    const timeline = await getAudit().then(audit => ticketTimeline(audit, key)).catch(() => null);
+    return { ...result, canEdit, timeline };
   });
 }
 
@@ -139,7 +144,8 @@ defineIssueAction('runCheck', async ({ payload, checkedBy }) => {
     sourceErrors,
   };
   limitSnapshotSize(snapshot);
-  const baseline = progressBaseline(snapshot, await getSnapshot(issueKey), checkedBy);
+  const previous = await getSnapshot(issueKey);
+  const baseline = progressBaseline(snapshot, previous, checkedBy);
   // Optional history must never truncate the check or affect the verdict.
   if (baseline && Buffer.byteLength(JSON.stringify({ ...snapshot, baseline }), 'utf8') <= 235000) {
     snapshot.baseline = baseline;
@@ -150,10 +156,23 @@ defineIssueAction('runCheck', async ({ payload, checkedBy }) => {
     action: 'check',
     issueKey,
     by: me.displayName,
-    detail: `${evaluateBlockers(snapshot).length} blocker(s) for ${snapshot.employee.displayName}`,
+    ...checkActivity(snapshot, previous, checkedBy),
   });
   return stateFor(issueKey);
 });
+
+async function saveDemoStep(issueKey, action, snapshot) {
+  await saveDemoSnapshot(issueKey, snapshot);
+  const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
+  const progress = handoverProgress(snapshot);
+  await appendAudit({
+    action, issueKey, by: me.displayName,
+    detail: action === 'demo-loaded'
+      ? `${snapshot.employee.displayName} · ${progress.remaining} blockers`
+      : `${progress.resolved} handed over · ${progress.remaining} remaining`,
+  });
+  return stateFor(issueKey);
+}
 
 defineIssueAction('loadDemo', async ({ payload }) => {
   const real = await getSnapshot(payload.issueKey);
@@ -161,9 +180,7 @@ defineIssueAction('loadDemo', async ({ payload }) => {
     return { error: 'This issue already has a real check, so the fictional demo will not replace it. Use a fresh issue to try the demo.' };
   }
   const snapshot = { ...demoSnapshot(Date.now()), id: randomUUID() };
-  await saveDemoSnapshot(payload.issueKey, snapshot);
-  await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
-  return stateFor(payload.issueKey);
+  return saveDemoStep(payload.issueKey, 'demo-loaded', snapshot);
 });
 
 defineIssueAction('partialDemo', async ({ payload }) => {
@@ -172,17 +189,13 @@ defineIssueAction('partialDemo', async ({ payload }) => {
       || current.verdict.state !== 'blocked' || current.progress?.resolved !== 0) {
     return { error: changedCheck };
   }
-  await saveDemoSnapshot(payload.issueKey, { ...partialDemoSnapshot(Date.now()), id: randomUUID() });
-  await appendAudit({ action: 'demo-partial', issueKey: payload.issueKey, by: 'demo', detail: 'Simulated handover of six items' });
-  return stateFor(payload.issueKey);
+  return saveDemoStep(payload.issueKey, 'demo-partial', { ...partialDemoSnapshot(Date.now()), id: randomUUID() });
 });
 
 defineIssueAction('clearDemo', async ({ payload }) => {
   const current = await stateFor(payload.issueKey);
   if (!current.snapshot?.demo) return current;
-  await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
-  await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
-  return stateFor(payload.issueKey);
+  return saveDemoStep(payload.issueKey, 'demo-cleared', clearedDemoSnapshot(Date.now()));
 });
 
 defineIssueAction('createTasks', ({ payload, issue }) =>
@@ -217,6 +230,10 @@ async function createMissingTasks(issue, snapshotId) {
     await appendAudit({
       action: 'tasks-created',
       issueKey,
+      demo: snapshot.demo,
+      created: created.length,
+      requested: pending.length,
+      taskKeys: created.slice(0, 3).map(task => task.key),
       by: me.displayName,
       detail: `Created ${created.length} of ${pending.length} requested sub-tasks`,
     });
@@ -255,8 +272,10 @@ defineIssueAction('recordOverride', async ({ payload }) => {
   await appendAudit({
     action: 'override',
     issueKey,
+    demo: snapshot.demo,
+    accepted: verdict.blockers.length,
     by: me.displayName,
-    detail: `Accepted ${evaluateBlockers(snapshot).length} blocker(s): ${made.override.reason}`,
+    detail: `Accepted ${verdict.blockers.length} blocker(s): ${made.override.reason}`,
   });
   await postComment(
     issueKey,

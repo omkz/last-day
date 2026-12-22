@@ -432,3 +432,103 @@ test('the advisor limits long lists and quotes multiline ticket data', async () 
   assert.equal(advice.split('\n').filter(line => line.includes('Team lead')).length, 10);
   assert.ok(advice.includes('First\\nSecond'));
 });
+
+test('timeline follows actual actions, newest first, without duplicating task retries', async () => {
+  const { snapshot } = await call('loadDemo');
+  await call('createTasks', { snapshotId: snapshot.id });
+  await call('createTasks', { snapshotId: snapshot.id });
+  await call('partialDemo', { snapshotId: snapshot.id });
+  const { timeline } = await call('clearDemo');
+  assert.deepEqual(timeline.map(row => row.title), [
+    'Demo · Clear to close', 'Demo handover', 'Demo · Created 9 sub-tasks', 'Demo loaded',
+  ]);
+  assert.ok(timeline.every(row => row.by === 'Rina' && row.at === Date.now()));
+  assert.equal(timeline[1].detail, '6 handed over · 3 remaining');
+  assert.equal(timeline[2].detail, 'TASK-1, TASK-2, TASK-3 and 6 more');
+  assert.deepEqual((await call('getState')).timeline, timeline);
+});
+
+test('read-only viewers get only known events for their ticket, including older audit records', async () => {
+  await call('loadDemo');
+  const original = { issueKey, by: 'Rina', at: Date.now() };
+  await kvs.set('lastday:audit', [
+    { ...original, action: 'override', detail: 'Accepted 9 blocker(s): private reason' },
+    { ...original, action: 'tasks-created', detail: 'Created 9 of 9 requested sub-tasks' },
+    { ...original, action: 'demo-loaded', by: 'demo', detail: 'Fictional demo data loaded' },
+    { ...original, action: 'check', issueKey: 'HR-10', detail: 'another employee' },
+    { ...original, action: 'asset-returned', detail: 'registry detail' },
+    { ...original, action: 'future-event', detail: 'unrecognized metadata' },
+  ]);
+  site.user = { accountId: 'viewer', displayName: 'Viewer' };
+  site.canEdit = false;
+  const { timeline } = await call('getState');
+  assert.deepEqual(timeline.map(row => row.title), [
+    'Override recorded', 'Created 9 of 9 requested sub-tasks', 'Demo loaded',
+  ]);
+  assert.doesNotMatch(JSON.stringify(timeline), /private reason|another employee|registry detail|unrecognized metadata/);
+  assert.ok((await call('getRegistry')).error);
+  site.canRead = false;
+  assert.equal((await call('getState')).timeline, undefined);
+});
+
+test('a recheck reports a registered return and distinguishes a swap from completion', async () => {
+  const { assets } = await call('addAsset', equipment);
+  site.issues = [issue(1)];
+  const first = await call('runCheck', employee);
+  assert.equal(first.timeline[0].detail, 'Maya · 2 blockers');
+  await call('markAssetReturned', { assetId: assets[0].id });
+  assert.deepEqual((await call('getState')).timeline, first.timeline);
+  site.issues = [issue(2)];
+  const later = Date.now() + 60000;
+  Date.now.mock.mockImplementation(() => later);
+  const { timeline } = await call('runCheck', employee);
+  assert.equal(timeline[0].at, later);
+  assert.equal(timeline[0].title, 'Rechecked');
+  assert.match(timeline[0].detail, /Laptop marked returned.*OPS-1 no longer listed.*OPS-2 newly listed/);
+  assert.equal(timeline.length, 2);
+  site.issues = [];
+  const next = await call('runCheck', employee);
+  assert.equal(next.timeline[0].title, 'Clear to close');
+  assert.doesNotMatch(next.timeline[0].detail, /returned|closed|transferred/i);
+});
+
+test('an incomplete source or change of checker cannot imply a transfer', async () => {
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  site.issues = [];
+  const working = site.confluence;
+  site.confluence = () => new Response('Internal error text', { status: 503 });
+  const failed = await call('runCheck', employee);
+  assert.equal(failed.timeline[0].title, 'Check incomplete');
+  assert.match(failed.timeline[0].detail, /Confluence pages/);
+  assert.doesNotMatch(failed.timeline[0].detail, /Internal error|no longer|OPS-1/);
+  site.confluence = working;
+  site.issues = [issue(2)];
+  const recovered = await call('runCheck', employee);
+  assert.doesNotMatch(recovered.timeline[0].detail, /newly listed/);
+  site.user = { accountId: 'other', displayName: 'Other' };
+  site.issues = [issue(3)];
+  const changed = await call('runCheck', employee);
+  assert.doesNotMatch(changed.timeline[0].detail, /no longer|newly listed/);
+});
+
+test('an override records the decision separately from completion', async () => {
+  site.issues = [issue(1)];
+  const { snapshot } = await call('runCheck', employee);
+  const { timeline } = await call('recordOverride', { snapshotId: snapshot.id, reason });
+  assert.equal(timeline[0].title, 'Override recorded');
+  assert.equal(timeline[0].detail, '1 blocker accepted');
+  assert.ok(!JSON.stringify(timeline).includes(reason));
+  assert.ok((await call('getRegistry')).audit[0].detail.includes(reason));
+});
+
+test('failed timeline reads do not change the panel verdict, validator or Rovo', async t => {
+  await call('loadDemo');
+  const get = kvs.get;
+  t.mock.method(kvs, 'get', async key => {
+    if (key === 'lastday:audit') throw new Error('History unavailable');
+    return get(key);
+  });
+  assert.equal((await call('getState')).timeline, null);
+  await expectDecision('blocked', false);
+});

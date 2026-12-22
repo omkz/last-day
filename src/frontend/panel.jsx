@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button,
   Heading,
+  Inline,
   Lozenge,
   ProgressBar,
   SectionMessage,
@@ -50,6 +51,46 @@ function Panel() {
   const issueKey = useProductContext()?.extension?.issue?.key;
   if (!issueKey) return <Text>Open this panel from an offboarding issue.</Text>;
   return <IssuePanel key={issueKey} issueKey={issueKey} />;
+}
+
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const pageSize = 4;
+
+function OffboardingTimeline({ entries }) {
+  const [limit, setLimit] = useState(pageSize);
+  if (entries === null) return <Text>Timeline unavailable. Reopen the panel to retry.</Text>;
+  if (!entries?.length) return null;
+
+  return (
+    <Stack space="space.150">
+      <Heading size="xsmall">Offboarding timeline</Heading>
+      {entries.slice(0, limit).map(({ at, title, by, detail }, i) => (
+        <Stack key={`${at}-${i}`} space="space.075">
+          {(i === 0 || day.format(at) !== day.format(entries[i - 1].at)) && (
+            <Text color="color.text.subtle">{day.format(at)}</Text>
+          )}
+          <Inline space="space.150" alignBlock="start">
+            <Text color="color.text.subtle">{time.format(at)}</Text>
+            <Stack space="space.025">
+              <Text><Strong>{title}</Strong>{by ? ` · ${by}` : ''}</Text>
+              {detail && <Text color="color.text.subtle">{detail}</Text>}
+            </Stack>
+          </Inline>
+        </Stack>
+      ))}
+      {entries.length > pageSize && (
+        <Inline space="space.100">
+          {limit < entries.length && (
+            <Button appearance="subtle" onClick={() => setLimit(n => n + pageSize)}>Show older activity</Button>
+          )}
+          {limit > pageSize && (
+            <Button appearance="subtle" onClick={() => setLimit(pageSize)}>Show less</Button>
+          )}
+        </Inline>
+      )}
+    </Stack>
+  );
 }
 
 function IssuePanel({ issueKey }) {
@@ -136,6 +177,7 @@ function IssuePanel({ issueKey }) {
       <Stack space="space.200">
         {details}
         <Text>You can view this check. Changes require permission to edit the issue.</Text>
+        <OffboardingTimeline entries={state.timeline} />
       </Stack>
     );
   }
@@ -230,6 +272,7 @@ function IssuePanel({ issueKey }) {
           </Button>
         </Stack>
       )}
+      <OffboardingTimeline entries={state.timeline} />
     </Stack>
   );
 }

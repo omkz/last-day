@@ -40,6 +40,22 @@ counts. An override never resolves an item. Progress is hidden for incomplete
 or outdated checks, empty comparisons and checks without room for history.
 After upgrading, run a fresh check to start tracking on an existing ticket.
 
+## Offboarding timeline
+
+The issue panel shows the four most recent Last Day events for this ticket,
+grouped by date. **Show older activity** reveals four more at a time.
+Anyone who can read the ticket can see these events. The server filters the
+site's last 200 audit entries by issue key and event type. Older activity
+can roll off. Historical override reasons stay out of the timeline.
+
+The time on a recheck is when the checker observed the change. For example,
+if IT marks a laptop returned at 10:30 and HR runs **Recheck** at 11:00,
+the return appears under the 11:00 check. A missing Jira issue or page
+is reported as no longer listed because visibility may have changed.
+The panel compares consecutive complete checks by the same checker for
+the same employee. **Clear to close** records the check result. Jira's
+own history records the actual transition to Done.
+
 ## Quick tests
 
 From the repository root, use Node 22 or 24. Run `npm install` once on a fresh
@@ -106,7 +122,9 @@ on an installed site writes to Jira.
    using your key. Look for finance access, the finance runbook and OPS-157.
    Try closing the ticket while these three items remain. Expect a refusal.
 5. Select **Simulate everything handed over**. Check that the panel and
-   Rovo now agree the ticket is clear. Try closing it again.
+   Rovo now agree the ticket is clear. In **Offboarding timeline**, look
+   for the three demo steps with 0, 3 and 9 items remaining, newest first.
+   Try closing the ticket again.
 6. Optional, on a second fresh issue, load the demo and select **Create
    missing sub-tasks**. Expect nine sub-tasks total. Record an override
    with a reason. The remaining items and approver should stay visible.

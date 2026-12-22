@@ -2,7 +2,7 @@ import { demoSnapshot, evaluateBlockers } from './lastday.js';
 
 // Count each membership independently even when the panel folds routine groups
 // into one row. A change from four groups to three is one removal.
-function itemKeys(snapshot) {
+export function itemKeys(snapshot) {
   const items = evaluateBlockers({ ...snapshot, groups: [] })
     .filter(b => b.type !== 'check-incomplete')
     .map(b => b.type + ':' + b.id);
