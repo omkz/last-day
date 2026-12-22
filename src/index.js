@@ -2,12 +2,14 @@
 // and the Rovo agent actions. All decisions come from src/core/lastday.js.
 import { randomUUID } from 'node:crypto';
 import ResolverModule from '@forge/resolver';
+import { advisorMessage, handoverProgress, partialDemoSnapshot, progressBaseline } from './core/handover.js';
+import { checkActivity, ticketTimeline } from './core/timeline.js';
 
 const Resolver = ResolverModule.default ?? ResolverModule;
 import {
   closeVerdict,
+  SNAPSHOT_MAX_AGE_MS,
   demoSnapshot,
-  evaluateBlockers,
   makeOverride,
   taskPlan,
   canOverride,
@@ -54,10 +56,17 @@ async function stateFor(issueKey) {
   // an upgraded demo ticket still clears and overrides against one snapshot.
   const realCheck = real && !real.demo ? real : null;
   const demoCheck = demo ?? (real?.demo ? real : null);
-  const snapshot = realCheck ?? demoCheck;
+  const saved = realCheck ?? demoCheck;
+  // Historical IDs and checker identity stay on the server.
+  const snapshot = saved ? { ...saved } : null;
+  if (snapshot) delete snapshot.baseline;
   const override = snapshot?.demo ? demoOverride : realOverride;
-  const verdict = closeVerdict({ snapshot, override, now: Date.now() });
-  return { snapshot, override, verdict, plan: snapshot ? taskPlan(snapshot) : [] };
+  const now = Date.now();
+  const verdict = closeVerdict({ snapshot, override, now });
+  // An approved override may outlive the 24-hour observation window.
+  const outOfDate = Boolean(snapshot && now - snapshot.checkedAt > SNAPSHOT_MAX_AGE_MS);
+  const progress = outOfDate ? null : handoverProgress(saved);
+  return { snapshot, override, verdict, progress, outOfDate, plan: snapshot ? taskPlan(snapshot) : [] };
 }
 
 const changedCheck = 'This check has changed. Reload the issue and review the new list before continuing.';
@@ -73,7 +82,12 @@ function defineIssueAction(name, action) {
     if (!canEdit && name !== 'getState') {
       return { error: 'You need permission to edit this issue to change the offboarding check.' };
     }
-    return { ...(await action({ payload, issue })), canEdit };
+    const result = await action({ payload, issue, checkedBy: context.accountId });
+    if (result.error || !result.snapshot) return { ...result, canEdit };
+    // History belongs to the panel. A read failure must not change the
+    // closure decision or turn a completed action into a retry.
+    const timeline = await getAudit().then(audit => ticketTimeline(audit, key)).catch(() => null);
+    return { ...result, canEdit, timeline };
   });
 }
 
@@ -99,7 +113,7 @@ function limitSnapshotSize(snapshot) {
   }
 }
 
-defineIssueAction('runCheck', async ({ payload }) => {
+defineIssueAction('runCheck', async ({ payload, checkedBy }) => {
   const { issueKey, accountId } = payload;
   const employee = await fetchEmployee(accountId).catch(() => null);
   if (!employee) return { error: 'Could not verify the employee in Jira. Select a person and try again.' };
@@ -130,16 +144,35 @@ defineIssueAction('runCheck', async ({ payload }) => {
     sourceErrors,
   };
   limitSnapshotSize(snapshot);
+  const previous = await getSnapshot(issueKey);
+  const baseline = progressBaseline(snapshot, previous, checkedBy);
+  // Optional history must never truncate the check or affect the verdict.
+  if (baseline && Buffer.byteLength(JSON.stringify({ ...snapshot, baseline }), 'utf8') <= 235000) {
+    snapshot.baseline = baseline;
+  }
   await saveSnapshot(issueKey, snapshot);
   const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
   await appendAudit({
     action: 'check',
     issueKey,
     by: me.displayName,
-    detail: `${evaluateBlockers(snapshot).length} blocker(s) for ${snapshot.employee.displayName}`,
+    ...checkActivity(snapshot, previous, checkedBy),
   });
   return stateFor(issueKey);
 });
+
+async function saveDemoStep(issueKey, action, snapshot) {
+  await saveDemoSnapshot(issueKey, snapshot);
+  const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
+  const progress = handoverProgress(snapshot);
+  await appendAudit({
+    action, issueKey, by: me.displayName,
+    detail: action === 'demo-loaded'
+      ? `${snapshot.employee.displayName} · ${progress.remaining} blockers`
+      : `${progress.resolved} handed over · ${progress.remaining} remaining`,
+  });
+  return stateFor(issueKey);
+}
 
 defineIssueAction('loadDemo', async ({ payload }) => {
   const real = await getSnapshot(payload.issueKey);
@@ -147,17 +180,22 @@ defineIssueAction('loadDemo', async ({ payload }) => {
     return { error: 'This issue already has a real check, so the fictional demo will not replace it. Use a fresh issue to try the demo.' };
   }
   const snapshot = { ...demoSnapshot(Date.now()), id: randomUUID() };
-  await saveDemoSnapshot(payload.issueKey, snapshot);
-  await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
-  return stateFor(payload.issueKey);
+  return saveDemoStep(payload.issueKey, 'demo-loaded', snapshot);
+});
+
+defineIssueAction('partialDemo', async ({ payload }) => {
+  const current = await stateFor(payload.issueKey);
+  if (!current.snapshot?.demo || current.snapshot.id !== payload.snapshotId
+      || current.verdict.state !== 'blocked' || current.progress?.resolved !== 0) {
+    return { error: changedCheck };
+  }
+  return saveDemoStep(payload.issueKey, 'demo-partial', { ...partialDemoSnapshot(Date.now()), id: randomUUID() });
 });
 
 defineIssueAction('clearDemo', async ({ payload }) => {
   const current = await stateFor(payload.issueKey);
   if (!current.snapshot?.demo) return current;
-  await saveDemoSnapshot(payload.issueKey, clearedDemoSnapshot(Date.now()));
-  await appendAudit({ action: 'demo-cleared', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo items simulated as handed over' });
-  return stateFor(payload.issueKey);
+  return saveDemoStep(payload.issueKey, 'demo-cleared', clearedDemoSnapshot(Date.now()));
 });
 
 defineIssueAction('createTasks', ({ payload, issue }) =>
@@ -192,6 +230,10 @@ async function createMissingTasks(issue, snapshotId) {
     await appendAudit({
       action: 'tasks-created',
       issueKey,
+      demo: snapshot.demo,
+      created: created.length,
+      requested: pending.length,
+      taskKeys: created.slice(0, 3).map(task => task.key),
       by: me.displayName,
       detail: `Created ${created.length} of ${pending.length} requested sub-tasks`,
     });
@@ -230,8 +272,10 @@ defineIssueAction('recordOverride', async ({ payload }) => {
   await appendAudit({
     action: 'override',
     issueKey,
+    demo: snapshot.demo,
+    accepted: verdict.blockers.length,
     by: me.displayName,
-    detail: `Accepted ${evaluateBlockers(snapshot).length} blocker(s): ${made.override.reason}`,
+    detail: `Accepted ${verdict.blockers.length} blocker(s): ${made.override.reason}`,
   });
   await postComment(
     issueKey,
@@ -300,6 +344,13 @@ export async function validateClose(args) {
 }
 
 // --- Rovo agent actions (read-only) ------------------------------------------
+
+export async function agentHandover(payload) {
+  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
+  if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123.';
+  if (!(await readableIssue(issueKey))) return accessError;
+  return advisorMessage(await stateFor(issueKey));
+}
 
 export async function agentBlockers(payload) {
   const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';

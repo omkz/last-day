@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react';
 import ForgeReconciler, {
   Button,
   Heading,
+  Inline,
   Lozenge,
+  ProgressBar,
   SectionMessage,
   Stack,
   Strong,
@@ -51,6 +53,46 @@ function Panel() {
   return <IssuePanel key={issueKey} issueKey={issueKey} />;
 }
 
+const day = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const pageSize = 4;
+
+function OffboardingTimeline({ entries }) {
+  const [limit, setLimit] = useState(pageSize);
+  if (entries === null) return <Text>Timeline unavailable. Reopen the panel to retry.</Text>;
+  if (!entries?.length) return null;
+
+  return (
+    <Stack space="space.150">
+      <Heading size="xsmall">Offboarding timeline</Heading>
+      {entries.slice(0, limit).map(({ at, title, by, detail }, i) => (
+        <Stack key={`${at}-${i}`} space="space.075">
+          {(i === 0 || day.format(at) !== day.format(entries[i - 1].at)) && (
+            <Text color="color.text.subtle">{day.format(at)}</Text>
+          )}
+          <Inline space="space.150" alignBlock="start">
+            <Text color="color.text.subtle">{time.format(at)}</Text>
+            <Stack space="space.025">
+              <Text><Strong>{title}</Strong>{by ? ` · ${by}` : ''}</Text>
+              {detail && <Text color="color.text.subtle">{detail}</Text>}
+            </Stack>
+          </Inline>
+        </Stack>
+      ))}
+      {entries.length > pageSize && (
+        <Inline space="space.100">
+          {limit < entries.length && (
+            <Button appearance="subtle" onClick={() => setLimit(n => n + pageSize)}>Show older activity</Button>
+          )}
+          {limit > pageSize && (
+            <Button appearance="subtle" onClick={() => setLimit(pageSize)}>Show less</Button>
+          )}
+        </Inline>
+      )}
+    </Stack>
+  );
+}
+
 function IssuePanel({ issueKey }) {
   const [state, setState] = useState(null);
   const [accountId, setAccountId] = useState('');
@@ -86,7 +128,7 @@ function IssuePanel({ issueKey }) {
   };
 
   if (!state) return <Text>{error || 'Loading offboarding check…'}</Text>;
-  const { verdict, snapshot, override } = state;
+  const { verdict, snapshot, override, progress } = state;
   const taskResults = state.results ?? [];
   const allCreated = taskResults.length > 0 && taskResults.every(result => result.ok);
   const [label, appearance] = stateLabel[verdict.state] ?? stateLabel['no-check'];
@@ -103,6 +145,17 @@ function IssuePanel({ issueKey }) {
         </SectionMessage>
       )}
       <Text>{statusText(verdict, override)}</Text>
+      {progress && (
+        <Stack space="space.050">
+          <Heading size="xsmall">{`Handover progress · ${progress.percent}%`}</Heading>
+          <ProgressBar ariaLabel="Handover progress" value={progress.percent / 100} />
+          <Text>{`${progress.resolved} resolved · ${progress.remaining} remaining (including ${progress.added} new)`}</Text>
+          <Text>Compared with the first complete check. Group memberships count individually.</Text>
+        </Stack>
+      )}
+      {verdict.blockers.length > 0 && !state.outOfDate && (
+        <Text>{`Ask Last Day in Rovo: What should we prioritize for ${issueKey}?`}</Text>
+      )}
       {groupBlockers(verdict.blockers).map(({ label, items }) => (
         <Stack key={label} space="space.050">
           <Heading size="xsmall">{`${label} (${items.length})`}</Heading>
@@ -124,6 +177,7 @@ function IssuePanel({ issueKey }) {
       <Stack space="space.200">
         {details}
         <Text>You can view this check. Changes require permission to edit the issue.</Text>
+        <OffboardingTimeline entries={state.timeline} />
       </Stack>
     );
   }
@@ -165,6 +219,11 @@ function IssuePanel({ issueKey }) {
               onClick={() => call('runCheck', { accountId: snapshot.employee.accountId })}
             >
               {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
+            </Button>
+          )}
+          {snapshot.demo && verdict.state === 'blocked' && progress?.resolved === 0 && (
+            <Button isDisabled={busy !== ''} onClick={() => call('partialDemo', { snapshotId: snapshot.id })}>
+              Simulate handing over 6 items
             </Button>
           )}
           {snapshot.demo && verdict.state === 'blocked' && (
@@ -213,6 +272,7 @@ function IssuePanel({ issueKey }) {
           </Button>
         </Stack>
       )}
+      <OffboardingTimeline entries={state.timeline} />
     </Stack>
   );
 }
