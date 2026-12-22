@@ -17,7 +17,8 @@ ticket stays open and HR can create a sub-task to transfer that page.
   recorded sub-task keys for the same employee and blocker on this ticket.
   Creating tasks does not remove access or transfer ownership.
 - **Recheck** refreshes the list. A clean result allows closing for 24 hours.
-  Without a current check or valid override, the validator refuses closure.
+  The validator only accepts a current, clear real check or an authorized
+  override of that real check. Fictional checks never authorize closure.
 - **Record override** lets an authorized user accept outstanding items
   with a written reason. The decision applies only to that check, expires
   after seven days and remains visible in the audit log.
@@ -122,18 +123,21 @@ on an installed site writes to Jira.
    using your key. Look for finance access, the finance runbook and OPS-157.
    Try closing the ticket while these three items remain. Expect a refusal.
 5. Select **Simulate everything handed over**. Check that the panel and
-   Rovo now agree the ticket is clear. In **Offboarding timeline**, look
+   Rovo both show a finished simulation. In **Offboarding timeline**, look
    for the three demo steps with 0, 3 and 9 items remaining, newest first.
-   Try closing the ticket again.
+   Try closing the ticket again. Expect a refusal even at 100% because
+   the handover was simulated. Select **Start a real check** to switch.
 6. Optional, on a second fresh issue, load the demo and select **Create
    missing sub-tasks**. Expect nine sub-tasks total. Record an override
-   with a reason. The remaining items and approver should stay visible.
-   Other Jira workflow rules may still prevent closing with open sub-tasks.
+   with a reason using **Simulate override**. The audit log records the
+   simulation. Jira still refuses closure and no approval comment is posted.
 7. For a real check, register a test laptop in **Apps > Last Day** with an
    authorized account. Select the same person by name on a new ticket and
    run **Check what they still hold**. Mark the laptop returned and click
    **Recheck**.
    The laptop should disappear from the list even if other blockers remain.
+   Only a clear real check or an authorized real override allows the
+   transition. Other Jira workflow rules may also apply.
 
 ## Run a development copy
 

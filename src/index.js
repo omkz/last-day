@@ -50,13 +50,11 @@ async function stateFor(issueKey) {
   const [real, demo, realOverride, demoOverride] = await Promise.all([
     getSnapshot(issueKey), getDemoSnapshot(issueKey), getOverride(issueKey), getDemoOverride(issueKey),
   ]);
-  // Demo data lives apart and never replaces a real check. The validator
-  // uses the real snapshot when one exists; demo only drives a demo ticket.
-  // Older versions stored the demo in the real slot; treat that as demo so
-  // an upgraded demo ticket still clears and overrides against one snapshot.
+  // Trust the storage slot for all demo records, including old data without
+  // a flag. Older releases also stored flagged demos in the real slot.
   const realCheck = real && !real.demo ? real : null;
   const demoCheck = demo ?? (real?.demo ? real : null);
-  const saved = realCheck ?? demoCheck;
+  const saved = realCheck ?? (demoCheck ? { ...demoCheck, demo: true } : null);
   // Historical IDs and checker identity stay on the server.
   const snapshot = saved ? { ...saved } : null;
   if (snapshot) delete snapshot.baseline;
@@ -275,12 +273,14 @@ defineIssueAction('recordOverride', async ({ payload }) => {
     demo: snapshot.demo,
     accepted: verdict.blockers.length,
     by: me.displayName,
-    detail: `Accepted ${verdict.blockers.length} blocker(s): ${made.override.reason}`,
+    detail: `${snapshot.demo ? 'Simulated acceptance of' : 'Accepted'} ${verdict.blockers.length} blocker(s): ${made.override.reason}`,
   });
-  await postComment(
-    issueKey,
-    `Last Day override recorded by ${me.displayName}: "${made.override.reason}". The blockers stay listed in the Last Day panel and this decision expires in 7 days.`,
-  ).catch(() => null);
+  if (!snapshot.demo) {
+    await postComment(
+      issueKey,
+      `Last Day override recorded by ${me.displayName}: "${made.override.reason}". The blockers stay listed in the Last Day panel and this decision expires in 7 days.`,
+    ).catch(() => null);
+  }
   return stateFor(issueKey);
 });
 

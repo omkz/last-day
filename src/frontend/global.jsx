@@ -22,7 +22,7 @@ function Setup() {
       <Text>3. Repeat for every closing transition, then publish the workflow.</Text>
       <Heading size="small">Test the rule</Heading>
       <Text>On a fresh test ticket, open Last Day and select <Strong>Load fictional demo</Strong>. Try closing it. Jira should refuse and list nine items.</Text>
-      <Text>Select <Strong>Simulate everything handed over</Strong> and try again. Last Day should now allow the transition.</Text>
+      <Text>Select <Strong>Simulate everything handed over</Strong>. Progress reaches 100%, but Jira still requires a real employee check.</Text>
       <Text>For real checks, install Last Day in both Jira and Confluence. A failed page check blocks closure.</Text>
     </Stack>
   );

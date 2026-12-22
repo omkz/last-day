@@ -81,7 +81,7 @@ export function ticketTimeline(audit, issueKey) {
         title = 'Demo handover';
         break;
       case 'demo-cleared':
-        title = 'Demo · Clear to close';
+        title = 'Simulation complete';
         break;
       default:
         continue;

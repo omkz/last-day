@@ -74,7 +74,7 @@ function recommendation(item) {
 export function advisorMessage({ snapshot, verdict, progress, outOfDate }) {
   if (!snapshot) return verdict.message;
   const lines = [snapshot.demo ? 'Fictional demo.' : 'Based on the last saved check.'];
-  if (verdict.state === 'stale-check' || verdict.state === 'clear') {
+  if (['stale-check', 'clear', 'demo-complete', 'demo-override'].includes(verdict.state)) {
     lines.push(verdict.message);
   } else if (verdict.state === 'override') {
     lines.push('Closing was approved by override. The outstanding items still need follow-up.');
@@ -96,7 +96,9 @@ export function advisorMessage({ snapshot, verdict, progress, outOfDate }) {
       lines.push(`${i + 1}. ${step.priority} | ${step.team} | ${step.task} — ${JSON.stringify(label)}. ${step.why}`);
     }
     if (plan.length > 10) lines.push(`${plan.length - 10} more in the Last Day panel.`);
-    if (verdict.state === 'override') {
+    if (verdict.state === 'demo-override') {
+      lines.push('The fictional items remain visible for review.');
+    } else if (verdict.state === 'override') {
       lines.push('A new check ends the override.');
     } else {
       lines.push(snapshot.demo ? 'Use the simulation on the demo ticket to update progress.'

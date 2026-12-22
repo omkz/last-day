@@ -152,7 +152,7 @@ export function overrideIsValid(override, snapshot, now) {
 /**
  * The close verdict. This is the single rule the validator enforces.
  * Returns { allowed, state, blockers, message }.
- * state: 'no-check' | 'stale-check' | 'blocked' | 'override' | 'clear'
+ * state: 'no-check' | 'stale-check' | 'blocked' | 'override' | 'clear' | 'demo-complete' | 'demo-override'
  */
 export function closeVerdict({ snapshot, override, now }) {
   if (!snapshot) {
@@ -165,9 +165,27 @@ export function closeVerdict({ snapshot, override, now }) {
     };
   }
   const blockers = evaluateBlockers(snapshot);
+  const accepted = blockers.length > 0 && overrideIsValid(override, snapshot, now);
+  // A simulation can finish or record an exception, but only a real check
+  // can authorize a Jira transition. This also covers previously saved demos.
+  if (snapshot.demo) {
+    const required = 'Jira still requires a real employee check before closing.';
+    if (accepted) {
+      return {
+        allowed: false, state: 'demo-override', blockers,
+        message: `Simulated override recorded. ${required}`,
+      };
+    }
+    if (!blockers.length) {
+      return {
+        allowed: false, state: 'demo-complete', blockers,
+        message: `All fictional items have been handed over. ${required}`,
+      };
+    }
+  }
   // A named override is a decision about this exact list and lasts 7 days,
   // so it still applies after the 24-hour freshness window for new checks.
-  if (blockers.length > 0 && overrideIsValid(override, snapshot, now)) {
+  if (accepted) {
     return {
       allowed: true,
       state: 'override',
@@ -204,7 +222,9 @@ export function closeVerdict({ snapshot, override, now }) {
     blockers,
     message:
       `This offboarding cannot close yet. ${blockers.length} item(s) are still attached to the departing employee:\n${lines}${rest}\n` +
-      'Clear them, or record a named override with a reason in the Last Day panel.',
+      (snapshot.demo
+        ? 'These are fictional items. Start a real check in the Last Day panel to close this ticket.'
+        : 'Clear them, or record a named override with a reason in the Last Day panel.'),
   };
 }
 

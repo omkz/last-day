@@ -151,7 +151,8 @@ test('blocked message lists every reason in plain words', () => {
   assert.match(verdict.message, /cannot close yet/);
   assert.match(verdict.message, /Laptop LT-1042/);
   assert.match(verdict.message, /finance-approvers/);
-  assert.match(verdict.message, /named override/);
+  assert.match(verdict.message, /fictional items/);
+  assert.doesNotMatch(verdict.message, /named override/);
 });
 
 test('routine product-access groups collapse, notable groups stay listed', () => {
@@ -228,9 +229,11 @@ test('panel groups every blocker once and puts incomplete checks first', () => {
   assert.equal(groups[4].items[0].spaceKey, 'FIN');
 });
 
-test('a cleared demo has no panel groups and allows closing', () => {
+test('a cleared demo has no panel groups but cannot authorize closing', () => {
   assert.deepEqual(groupBlockers(evaluateBlockers(clearedDemoSnapshot(NOW))), []);
-  assert.equal(closeVerdict({ snapshot: clearedDemoSnapshot(NOW), override: null, now: NOW }).state, 'clear');
+  const verdict = closeVerdict({ snapshot: clearedDemoSnapshot(NOW), override: null, now: NOW });
+  assert.equal(verdict.state, 'demo-complete');
+  assert.equal(verdict.allowed, false);
 });
 
 test('only HR, approvers, or admins can override a real check', () => {

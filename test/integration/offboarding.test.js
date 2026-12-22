@@ -38,7 +38,7 @@ async function expectDecision(state, allowed) {
   }
 }
 
-test('new ticket refuses close, demo shows nine blockers, then clears', async () => {
+test('the demo resolves all nine fictional blockers without granting closure', async () => {
   await expectDecision('no-check', false);
   const demo = await call('loadDemo');
   assert.equal(demo.verdict.blockers.length, 9);
@@ -49,7 +49,7 @@ test('new ticket refuses close, demo shows nine blockers, then clears', async ()
   assert.ok(site.tasks.every(task => task.parent.key === issueKey));
   assert.equal(site.comments.length, 1);
   await call('clearDemo');
-  await expectDecision('clear', true);
+  await expectDecision('demo-complete', false);
 });
 
 test('panel and Rovo require current access even when a saved check exists', async () => {
@@ -163,10 +163,12 @@ test('an override only accepts the list the approver reviewed, even for simultan
 test('demo overrides require a current, blocked check too', async () => {
   const { snapshot } = await call('loadDemo');
   await call('recordOverride', { reason, snapshotId: snapshot.id });
-  await expectDecision('override', true);
+  await expectDecision('demo-override', false);
+  assert.equal(site.comments.length, 0);
+  assert.match(await agentHandover({ issueKey }), /requires a real employee check/);
   const cleared = await call('clearDemo');
   assert.ok((await call('recordOverride', { reason, snapshotId: cleared.snapshot.id })).error);
-  await expectDecision('clear', true);
+  await expectDecision('demo-complete', false);
 });
 
 test('a clean but expired check is rejected by both validator and Rovo', async () => {
@@ -357,8 +359,8 @@ test('demo shows 0, 67 and 100 percent with read-only advice at each stage', asy
   await expectDecision('blocked', false);
   const done = await call('clearDemo');
   assert.equal(done.progress.percent, 100);
-  assert.match(await agentHandover({ issueKey }), /can close.*\n.*100%/);
-  await expectDecision('clear', true);
+  assert.match(await agentHandover({ issueKey }), /requires a real employee check.*\n.*100%/);
+  await expectDecision('demo-complete', false);
 });
 
 test('a replacement item remains visible even when the count is unchanged', async () => {
@@ -440,7 +442,7 @@ test('timeline follows actual actions, newest first, without duplicating task re
   await call('partialDemo', { snapshotId: snapshot.id });
   const { timeline } = await call('clearDemo');
   assert.deepEqual(timeline.map(row => row.title), [
-    'Demo · Clear to close', 'Demo handover', 'Demo · Created 9 sub-tasks', 'Demo loaded',
+    'Simulation complete', 'Demo handover', 'Demo · Created 9 sub-tasks', 'Demo loaded',
   ]);
   assert.ok(timeline.every(row => row.by === 'Rina' && row.at === Date.now()));
   assert.equal(timeline[1].detail, '6 handed over · 3 remaining');
@@ -531,4 +533,43 @@ test('failed timeline reads do not change the panel verdict, validator or Rovo',
   });
   assert.equal((await call('getState')).timeline, null);
   await expectDecision('blocked', false);
+});
+
+test('completed demos from both storage layouts stay blocked after upgrade', async () => {
+  await call('loadDemo');
+  const { snapshot } = await call('clearDemo');
+  const demoKey = 'lastday:demo-snapshot:' + issueKey;
+  await kvs.delete(demoKey);
+  await kvs.set('lastday:snapshot:' + issueKey, snapshot);
+  await expectDecision('demo-complete', false);
+  await kvs.delete('lastday:snapshot:' + issueKey);
+  await kvs.set(demoKey, { ...snapshot, demo: false });
+  await expectDecision('demo-complete', false);
+  assert.match(await agentVerdict({ issueKey }), /requires a real employee check/);
+});
+
+test('a real check supersedes simulation, including a saved demo override', async () => {
+  const demo = await call('loadDemo');
+  await call('recordOverride', { reason, snapshotId: demo.snapshot.id });
+  await expectDecision('demo-override', false);
+  site.issues = [issue(1)];
+  const check = await call('runCheck', employee);
+  assert.equal(check.override, null);
+  await expectDecision('blocked', false);
+  site.issues = [];
+  await call('runCheck', employee);
+  await expectDecision('clear', true);
+});
+
+test('a simulated override does not give an editor approval rights on a real check', async () => {
+  site.groups.agent = [];
+  const demo = await call('loadDemo');
+  await call('recordOverride', { reason, snapshotId: demo.snapshot.id });
+  await expectDecision('demo-override', false);
+  site.issues = [issue(1)];
+  const real = await call('runCheck', employee);
+  const attempt = await call('recordOverride', { reason, snapshotId: real.snapshot.id, demo: true });
+  assert.match(attempt.error, /approver/);
+  await expectDecision('blocked', false);
+  assert.equal(site.comments.length, 0);
 });

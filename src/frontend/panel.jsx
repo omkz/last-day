@@ -21,6 +21,8 @@ const stateLabel = {
   'stale-check': ['Check is out of date', 'moved'],
   blocked: ['Cannot close yet', 'removed'],
   override: ['Override recorded', 'inprogress'],
+  'demo-complete': ['Simulation complete', 'default'],
+  'demo-override': ['Simulated override', 'default'],
   clear: ['Clear to close', 'success'],
 };
 
@@ -141,7 +143,7 @@ function IssuePanel({ issueKey }) {
       {snapshot && <Text>Last checked {new Date(snapshot.checkedAt).toLocaleString()}</Text>}
       {snapshot?.demo && (
         <SectionMessage appearance="warning" title="Fictional demo data">
-          <Text>The employee and equipment are fictional. Sub-tasks and comments are saved in Jira.</Text>
+          <Text>Simulation cannot authorize closing. Creating sub-tasks still writes to Jira.</Text>
         </SectionMessage>
       )}
       <Text>{statusText(verdict, override)}</Text>
@@ -258,9 +260,11 @@ function IssuePanel({ issueKey }) {
 
       {!changingEmployee && verdict.state === 'blocked' && (
         <Stack space="space.100">
-          <Heading size="xsmall">Override this check</Heading>
+          <Heading size="xsmall">{snapshot.demo ? 'Simulate an override' : 'Override this check'}</Heading>
           <Text>
-            Your approval expires after seven days or on the next check. Jira records your name and reason.
+            {snapshot.demo
+              ? 'This records a demo decision in the audit log. The ticket stays blocked.'
+              : 'Your approval expires after seven days or on the next check. Jira records your name and reason.'}
           </Text>
           <Textfield value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Reason (at least 10 characters)" />
           <Button
@@ -268,7 +272,7 @@ function IssuePanel({ issueKey }) {
             isDisabled={busy !== '' || reason.trim().length < 10}
             onClick={() => call('recordOverride', { reason, snapshotId: snapshot.id })}
           >
-            {busy === 'recordOverride' ? 'Recording…' : 'Record override'}
+            {busy === 'recordOverride' ? 'Recording…' : snapshot.demo ? 'Simulate override' : 'Record override'}
           </Button>
         </Stack>
       )}
