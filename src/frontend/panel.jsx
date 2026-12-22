@@ -28,7 +28,7 @@ function blockerText(item) {
   switch (item.type) {
     case 'issue': return `${item.label} (${item.status})`;
     case 'page': return item.spaceKey ? `${item.label} (${item.spaceKey})` : item.label;
-    case 'group-summary': return item.names.join(', ');
+    case 'group-summary': return `${item.label} — ${item.names.join(', ')}`;
     case 'check-incomplete': return item.reason;
     default: return item.label;
   }
@@ -129,6 +129,7 @@ function IssuePanel({ issueKey }) {
 
   if (!state) return <Text>{error || 'Loading offboarding check…'}</Text>;
   const { verdict, snapshot, override, progress } = state;
+  const routineGroups = verdict.blockers.find(item => item.type === 'group-summary');
   const taskResults = state.results ?? [];
   const allCreated = taskResults.length > 0 && taskResults.every(result => result.ok);
   const [label, appearance] = stateLabel[verdict.state] ?? stateLabel['no-check'];
@@ -150,7 +151,11 @@ function IssuePanel({ issueKey }) {
           <Heading size="xsmall">{`Handover progress · ${progress.percent}%`}</Heading>
           <ProgressBar ariaLabel="Handover progress" value={progress.percent / 100} />
           <Text>{`${progress.resolved} resolved · ${progress.remaining} remaining (including ${progress.added} new)`}</Text>
-          <Text>Compared with the first complete check. Group memberships count individually.</Text>
+          <Text>
+            {routineGroups
+              ? `The blocker list groups ${routineGroups.names.length} memberships into one row. Progress counts each membership separately.`
+              : 'Progress is measured from the first complete check.'}
+          </Text>
         </Stack>
       )}
       {verdict.blockers.length > 0 && !state.outOfDate && (

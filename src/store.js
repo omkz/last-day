@@ -1,5 +1,3 @@
-// Forge KVS storage: asset registry, per-issue snapshots, overrides, audit.
-// Keys are namespaced so a future migration can find them all.
 import { kvs } from '@forge/kvs';
 
 const ASSETS_KEY = 'lastday:assets';
@@ -47,12 +45,32 @@ export async function getAudit() {
   return (await kvs.get(AUDIT_KEY)) ?? [];
 }
 
-export async function getDemoSnapshot(issueKey) { return (await kvs.get(demoSnapshotKey(issueKey))) ?? null; }
-export async function saveDemoSnapshot(issueKey, snapshot) { await kvs.set(demoSnapshotKey(issueKey), snapshot); return snapshot; }
-export async function getDemoOverride(issueKey) { return (await kvs.get(demoOverrideKey(issueKey))) ?? null; }
-export async function saveDemoOverride(issueKey, override) { await kvs.set(demoOverrideKey(issueKey), override); return override; }
-export async function getTaskLedger(issueKey) { return (await kvs.get(taskLedgerKey(issueKey))) ?? {}; }
-export async function saveTaskLedger(issueKey, ledger) { await kvs.set(taskLedgerKey(issueKey), ledger); return ledger; }
+export async function getDemoSnapshot(issueKey) {
+  return (await kvs.get(demoSnapshotKey(issueKey))) ?? null;
+}
+
+export async function saveDemoSnapshot(issueKey, snapshot) {
+  await kvs.set(demoSnapshotKey(issueKey), snapshot);
+  return snapshot;
+}
+
+export async function getDemoOverride(issueKey) {
+  return (await kvs.get(demoOverrideKey(issueKey))) ?? null;
+}
+
+export async function saveDemoOverride(issueKey, override) {
+  await kvs.set(demoOverrideKey(issueKey), override);
+  return override;
+}
+
+export async function getTaskLedger(issueKey) {
+  return (await kvs.get(taskLedgerKey(issueKey))) ?? {};
+}
+
+export async function saveTaskLedger(issueKey, ledger) {
+  await kvs.set(taskLedgerKey(issueKey), ledger);
+  return ledger;
+}
 
 // One writer per issue, including across independent Forge invocations.
 export async function withTaskLock(issueKey, work) {

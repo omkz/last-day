@@ -1,7 +1,5 @@
-// Live reads against Jira and Confluence, always as the signed-in user, so
-// Atlassian permissions apply and nobody sees more through Last Day than
-// they can already see. Every failure is reported, never swallowed: the
-// core turns a failed source into a blocker (fail closed).
+// Jira and Confluence reads use the checker’s permissions. The resulting
+// snapshot is visible to readers of the offboarding issue.
 import apiModule, { route } from '@forge/api';
 
 const api = apiModule.default ?? apiModule;
@@ -47,7 +45,7 @@ export async function fetchOpenIssues(accountId) {
 }
 
 export async function fetchOwnedPages(accountId) {
-  // CQL owner, not creator: a page already handed to a new owner is clear.
+  // Authorship stays the same after a transfer. Query the current owner.
   const cql = `type = page AND owner = "${accountId}" ORDER BY lastmodified DESC`;
   const pages = [];
   let cursor;
@@ -107,7 +105,7 @@ const adf = (text) => ({
   content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 });
 
-/** Create one subtask per planned task. Returns per-task results. */
+// Keep one result per input, in order, so partial retries skip successful tasks.
 export async function createTasks(issue, plan) {
   const issueKey = issue.key;
   const projectKey = issue.fields?.project?.key;

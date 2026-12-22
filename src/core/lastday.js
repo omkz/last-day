@@ -1,24 +1,8 @@
-// Last Day core: pure, deterministic, no Forge imports.
-// A snapshot is everything still attached to a departing employee at check
-// time. The verdict is computed from the snapshot alone, so the panel, the
-// workflow validator, and the Rovo agent always agree.
-
-export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000; // re-check after a day
-export const OVERRIDE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // override lasts a week
+export const SNAPSHOT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const OVERRIDE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const clean = (v) => (typeof v === 'string' ? v.trim() : '');
 
-/**
- * Turn a raw snapshot into a flat list of blockers with plain reasons.
- * snapshot: {
- *   employee: { accountId, displayName },
- *   assets: [{ id, label, kind, status }],        // status: 'held' | 'returned'
- *   groups: [{ id, name }],
- *   openIssues: [{ key, summary, status }],
- *   pages: [{ id, title, spaceKey }],
- *   sourceErrors: [{ source, message }],          // a source we could not read
- * }
- */
 const ROUTINE_GROUP = /(user-access-admins|-(users|customers|guests|contributors|stakeholders|viewers)-|-(users|customers|guests|contributors|stakeholders|viewers)$)/i;
 
 export function isRoutineGroup(name) {
@@ -50,12 +34,10 @@ export function evaluateBlockers(snapshot) {
   }
   const groups = dedupe(snapshot?.groups, (g) => clean(g.name).toLowerCase());
   const routine = groups.filter((g) => isRoutineGroup(g.name));
-  const notable = groups.filter((g) => !isRoutineGroup(g.name));
-  // A real Atlassian account sits in dozens of routine product-access groups.
-  // Listing each one buries the groups that matter, so routine memberships
-  // collapse into one blocker (and one revocation task) once there are many.
+  // One task can cover routine access. Progress still counts each membership.
   const collapseRoutine = routine.length >= 4;
-  for (const group of collapseRoutine ? notable : groups) {
+  for (const group of groups) {
+    if (collapseRoutine && isRoutineGroup(group.name)) continue;
     blockers.push({
       type: 'group',
       id: group.id ?? group.name,
@@ -85,8 +67,7 @@ export function evaluateBlockers(snapshot) {
       reason: `${issue.key} is still open (${issue.status}) and assigned to ${name}.`,
     });
   }
-  // Personal-space pages (~accountId) are the person's own notes, not
-  // company content that needs a new owner.
+  // Confluence personal space keys start with a tilde.
   const pages = dedupe(snapshot?.pages, (pg) => pg.id ?? `${pg.spaceKey}:${pg.title}`).filter(
     (pg) => !clean(pg.spaceKey).startsWith('~'),
   );
@@ -99,7 +80,7 @@ export function evaluateBlockers(snapshot) {
       reason: `The Confluence page "${page.title}"${page.spaceKey ? ` (${page.spaceKey})` : ''} still belongs to ${name}. Hand it to a new owner.`,
     });
   }
-  // Fail closed: if we could not read a source, we cannot say the coast is clear.
+  // A failed lookup must remain visible even when every other list is empty.
   for (const err of snapshot?.sourceErrors ?? []) {
     blockers.push({
       type: 'check-incomplete',
@@ -181,7 +162,7 @@ export function closeVerdict({ snapshot, override, now }) {
       state: 'stale-check',
       blockers,
       message:
-        'The last Last Day check is more than a day old, so it may be out of date. Run the check again in the Last Day panel, then try closing.',
+        'This check is out of date. Select Recheck in Last Day before closing the issue.',
     };
   }
   if (blockers.length === 0) {
@@ -189,7 +170,7 @@ export function closeVerdict({ snapshot, override, now }) {
       allowed: true,
       state: 'clear',
       blockers,
-      message: 'Nothing is still attached to this employee. This offboarding can close.',
+      message: 'No blockers remain. This offboarding can close.',
     };
   }
   const shown = blockers.slice(0, 12);
@@ -230,7 +211,7 @@ export function taskPlan(snapshot) {
             kind: 'revoke',
             blockerId: b.id,
             summary: `Remove ${name} from access group "${b.label}"`,
-            description: `${b.reason} A site admin removes the membership; Last Day never revokes access itself. Then run the check again.`,
+            description: `${b.reason} Ask a site admin to remove the membership, then run the check again in Last Day.`,
           };
         case 'group-summary':
           return {
@@ -239,7 +220,7 @@ export function taskPlan(snapshot) {
             summary: `Remove ${name} from ${b.names.length} routine product-access groups`,
             description:
               `${b.reason} Groups: ${b.names.join(', ')}. ` +
-              'A site admin deactivates the account or removes these memberships; Last Day never revokes access itself. Then run the check again.',
+              'Ask a site admin to review and remove these memberships, then run the check again in Last Day.',
           };
         case 'issue':
           return {
@@ -306,7 +287,14 @@ export function groupBlockers(blockers) {
 
 export function clearedDemoSnapshot(now) {
   const snap = demoSnapshot(now);
-  return { ...snap, id: `demo-cleared-${now}`, assets: snap.assets.map((a) => ({ ...a, status: 'returned' })), groups: [], openIssues: [], pages: [] };
+  return {
+    ...snap,
+    id: `demo-cleared-${now}`,
+    assets: snap.assets.map((a) => ({ ...a, status: 'returned' })),
+    groups: [],
+    openIssues: [],
+    pages: [],
+  };
 }
 
 export function canOverride(groups = []) {

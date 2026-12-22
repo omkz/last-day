@@ -1,14 +1,17 @@
 # Last Day
 
-Last Day checks whether an employee leaving the company still has equipment,
-group access, open Jira work or Confluence pages to hand over. It runs on
-Atlassian Forge inside the Jira Service Management ticket.
+A Jira Service Management panel and workflow validator for employee offboarding.
+Last Day checks equipment, Jira groups, open issues and Confluence page ownership
+before HR moves a ticket to Done.
 
-For example, IT marks a laptop returned and clicks **Recheck**. The laptop
-drops off the list. If the employee still owns the finance runbook, the
-ticket stays open and HR can create a sub-task to transfer that page.
+[Watch the 86-second demo](https://www.youtube.com/watch?v=-_qaBOyOd8I) · [Install for evaluation](#install-for-evaluation) · [Run tests](#run-tests) · [Privacy](PRIVACY.md)
 
-## How closing works
+In the video, a test laptop comes back. The next check drops from **38 blockers
+to 37**. The timeline records the return, and HR can see that group access and
+Confluence ownership still need review. The app uses its own equipment registry.
+It does not query Jira Service Management Assets.
+
+## What the close rule checks
 
 - **Check** saves what the signed-in user can see. Unreadable sources
   appear as incomplete checks. The panel, workflow validator and Rovo
@@ -27,55 +30,34 @@ ticket stays open and HR can create a sub-task to transfer that page.
   counts separately even when the panel groups them into one row.
 - **Rovo Handover Advisor** suggests the next steps, teams and reasons
   using the last check. It cannot change the ticket or approve an override.
-  Rules put missing checks first, then access and badges, page ownership,
-  open work and other equipment. Teams are suggestions, not assignments.
-  The advisor shows up to ten recommendations and flags any remaining items.
+  It lists up to ten recommendations in priority order. The suggested teams
+  still need to carry out the work.
 
-Progress counts an original item as resolved when it disappears from a
-complete recheck. New items still open count towards the total. For example,
-if six of nine original items disappear and a new one appears, the panel
-shows 60% (six resolved and four remaining, including one new). Results
-depend on what the checker can see. Changes in visibility can affect the
-counts. An override never resolves an item. Progress is hidden for incomplete
-or outdated checks, empty comparisons and checks without room for history.
-After upgrading, run a fresh check to start tracking on an existing ticket.
+### Why the counts can differ
 
-## Offboarding timeline
+Four or more routine access groups share one blocker and one follow-up task.
+Remove one membership from a set of four and the other three appear separately.
+There are now three rows where there was one, but progress is **25%**.
+Progress compares item IDs. The total includes new assignments still open.
 
-The issue panel shows the four most recent Last Day events for this ticket,
-grouped by date. **Show older activity** reveals four more at a time.
-Anyone who can read the ticket can see these events. The server filters the
-site's last 200 audit entries by issue key and event type. Older activity
-can roll off. Historical override reasons stay out of the timeline.
+The panel hides progress if there is nothing to count, the check is incomplete
+or stale, or there is no room to save the comparison. A change in permissions
+can hide an issue or page. The timeline says “no longer listed” because a
+search result alone cannot confirm a transfer.
 
-The time on a recheck is when the checker observed the change. For example,
-if IT marks a laptop returned at 10:30 and HR runs **Recheck** at 11:00,
-the return appears under the 11:00 check. A missing Jira issue or page
-is reported as no longer listed because visibility may have changed.
-The panel compares consecutive complete checks by the same checker for
-the same employee. **Clear to close** records the check result. Jira's
-own history records the actual transition to Done.
+The panel shows four events at a time from the site's latest 200 audit events.
+**Show older activity** reveals the next four for this ticket. Times reflect
+when a check observed the change. Jira tracks the actual transition to Done.
 
-## Quick tests
+## Run tests
 
-From the repository root, use Node 22 or 24. Run `npm install` once on a fresh
-checkout, then use this command after each change.
+Use Node.js 22 or 24. The integration suite calls the Forge handlers with
+in-memory Jira, Confluence and storage fixtures. No site credentials are required.
 
 ```bash
+npm install
 npm run test:all
 ```
-
-- `npm test` runs the decision rules alone.
-- `npm run test:integration` runs the backend flows alone.
-- `npm run test:all` runs both suites. A failed assertion exits nonzero.
-
-The integration tests call the actual Forge resolver, validator, Rovo action
-handlers, adapters and storage code. Jira, Confluence and Forge KVS are
-simulated in memory. They use fictional people, make no network requests
-and require no Forge login. Each test starts with empty storage.
-
-Use the Jira walkthrough below to verify UI rendering, workflow configuration,
-site permissions and Rovo chat responses on an installed app.
 
 ## Install for evaluation
 
@@ -105,12 +87,11 @@ Changing a check requires **Edit issues**. Real overrides and the equipment
 registry require membership in a group such as `offboarding-approvers`,
 `hr`, `people-ops` or `site-admins`.
 
-## Try it as a judge
+### Test the workflow
 
-Start with a fresh issue using the workflow above. If it closes before a
-check, verify the workflow and the exact transition used by that issue.
-The demo data is fictional, but creating sub-tasks and posting comments
-on an installed site writes to Jira.
+Use a disposable issue on a test site. The demo writes real Jira sub-tasks
+and comments if you use those actions. If a new ticket can close before
+any check, verify that the validator is on the transition you used.
 
 1. Open **Last Day** on the issue. Try closing before a check. Expect a refusal.
 2. Select **Load fictional demo**. Expect nine blockers. Closing
@@ -153,31 +134,18 @@ forge install --demo-site -e development
 Choose Jira, then repeat the install command for Confluence on the same
 site. Follow the workflow setup above before testing the close rule.
 
-## How it is built
+## Code map
 
-- `src/core/lastday.js` — the whole decision rule as pure functions:
-  blocker evaluation, close verdict, override rules, task planning.
-- `src/core/handover.js` — progress comparisons and read-only priority rules.
-  No Forge imports.
-- `src/adapters.js` — live reads as the signed-in user (groups, open
-  issues, Confluence pages), sub-task creation, comments.
-- `src/store.js` — Forge KVS: equipment registry, per-issue check
-  snapshots, overrides, audit log.
-- `src/index.js` — panel and global-page resolvers, the workflow
-  validator (reads the stored snapshot, so it is fast and deterministic),
-  and the read-only Rovo actions.
-- `src/frontend/` — UI Kit panel and global page.
+| Question | Source |
+| --- | --- |
+| Can this ticket close? | [Blockers, overrides and task planning](src/core/lastday.js) |
+| What should the team do next? | [Progress and Rovo priorities](src/core/handover.js) |
+| What changed since the last check? | [Timeline](src/core/timeline.js) |
+| Which data can the checker read? | [Jira and Confluence requests](src/adapters.js) |
+| Where is the check saved? | [Forge KVS](src/store.js) |
+| How do Jira and Rovo use the same result? | [Resolvers, validator and Rovo actions](src/index.js) |
+| What does HR see? | [Issue panel](src/frontend/panel.jsx) and [equipment registry](src/frontend/global.jsx) |
 
-Everything runs on Atlassian. There is no external server and no data
-leaves the site.
-
-## Limits
-
-- Equipment comes from the Last Day registry. Jira Service Management
-  Assets is not connected.
-- Jira and Confluence results depend on the person running the check.
-  Pages in personal spaces are excluded. Large results may be shortened
-  and flagged as incomplete.
-- Only company-managed workflows with the validator on the close transition
-  enforce the decision. A fresh ticket can use simulated data for testing.
-  Use the demo only on test tickets.
+The Confluence check excludes personal spaces. Failed lookups and oversized
+results appear as incomplete checks. The validator uses the last saved check,
+so run **Recheck** after making changes.
