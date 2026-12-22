@@ -23,8 +23,7 @@ Group access and Confluence page ownership still need review.
 
 ## Install for evaluation
 
-Use the installation link in the Codegeist submission to install Last Day
-for **Jira and Confluence** on the same test site. Enable Rovo to try the agent.
+Install Last Day on the same Atlassian site for both Jira and Confluence. Enable Rovo to use the handover advisor.
 
 Add **Last Day: offboarding is clear** to each closing transition in a
 dedicated company-managed workflow, then publish it.
