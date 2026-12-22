@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { kvs, resetSite, site } from './forge.js';
 
 register('./loader.js', import.meta.url);
-const { handler, validateClose, agentVerdict, agentBlockers } = await import('../../src/index.js');
+const { handler, validateClose, agentVerdict, agentBlockers, agentHandover } = await import('../../src/index.js');
 const issueKey = 'HR-1';
 const employee = { accountId: 'employee', displayName: 'Maya' };
 const equipment = { label: 'Laptop', holderAccountId: employee.accountId, holderName: employee.displayName };
@@ -326,4 +326,109 @@ test('very long page titles still fit after a second size check', async () => {
   const { snapshot } = await call('runCheck', employee);
   assert.ok(snapshot.sourceErrors.some(e => e.source === 'full blocker list'));
   await expectDecision('blocked', false);
+});
+
+test('advisor uses the issue access check and needs a saved check', async () => {
+  assert.match(await agentHandover({}), /issue key/);
+  assert.match(await agentHandover({ issueKey }), /not checked/);
+  await call('loadDemo');
+  site.canRead = false;
+  assert.equal(await agentHandover({ issueKey }), (await call('getState')).error);
+});
+
+test('demo shows 0, 67 and 100 percent with read-only advice at each stage', async () => {
+  const demo = await call('loadDemo');
+  assert.equal(demo.progress.percent, 0);
+  const first = await agentHandover({ issueKey: ' hr-1 ' });
+  assert.match(first, /Fictional demo/);
+  assert.match(first, /High \| Facilities/);
+  assert.match(first, /Medium \| IT Support/);
+  const partial = await call('partialDemo', { snapshotId: demo.snapshot.id });
+  assert.deepEqual(partial.progress, { percent: 67, resolved: 6, remaining: 3, added: 0 });
+  assert.match((await call('partialDemo', { snapshotId: demo.snapshot.id })).error, /changed/);
+  const advice = await agentHandover({ issueKey });
+  assert.match(advice, /67%.*6 resolved.*3 remaining/);
+  assert.match(advice, /High \| IT Security.*finance-approvers/);
+  assert.match(advice, /High \| Space admin.*Finance approval runbook/);
+  assert.match(advice, /Medium \| Team lead.*OPS-157/);
+  assert.ok(advice.indexOf('finance-approvers') < advice.indexOf('OPS-157'));
+  assert.doesNotMatch(advice, /Laptop/);
+  assert.equal(site.comments.length + site.tasks.length, 0);
+  await expectDecision('blocked', false);
+  const done = await call('clearDemo');
+  assert.equal(done.progress.percent, 100);
+  assert.match(await agentHandover({ issueKey }), /can close.*\n.*100%/);
+  await expectDecision('clear', true);
+});
+
+test('a replacement item remains visible even when the count is unchanged', async () => {
+  site.issues = [issue(1), issue(2)];
+  const initial = await call('runCheck', employee);
+  assert.equal(initial.snapshot.baseline, undefined);
+  site.issues = [issue(2, 'Renamed'), issue(3)];
+  const next = await call('runCheck', employee);
+  assert.deepEqual(next.progress, { resolved: 1, remaining: 2, added: 1, percent: 33 });
+  assert.deepEqual((await call('getState')).progress, next.progress);
+  site.issues = [issue(1), issue(2)];
+  assert.equal((await call('runCheck', employee)).progress.resolved, 0);
+  site.issues = [];
+  assert.equal((await call('runCheck', employee)).progress.percent, 100);
+});
+
+test('a failed source pauses progress and does not erase the original check', async () => {
+  site.issues = [issue(1)];
+  await call('runCheck', employee);
+  site.issues = [];
+  const working = site.confluence;
+  site.confluence = () => new Response('Unavailable', { status: 503 });
+  assert.equal((await call('runCheck', employee)).progress, null);
+  const message = await agentHandover({ issueKey });
+  assert.match(message, /Site admin.*Confluence/);
+  assert.doesNotMatch(message, /%/);
+  site.confluence = working;
+  assert.equal((await call('runCheck', employee)).progress.resolved, 1);
+});
+
+test('a change of checker starts a new comparison, independent of client input', async () => {
+  site.issues = [issue(1), issue(2)];
+  await call('runCheck', employee);
+  site.user.accountId = 'another-agent';
+  site.issues = [issue(2)];
+  const next = await call('runCheck', { ...employee, checkedBy: 'agent' });
+  assert.deepEqual(next.progress, { percent: 0, resolved: 0, remaining: 1, added: 0 });
+});
+
+test('advice distinguishes override from resolution and hides outdated priorities', async () => {
+  site.issues = [issue(1)];
+  const { snapshot } = await call('runCheck', employee);
+  await call('recordOverride', { snapshotId: snapshot.id, reason });
+  assert.match(await agentHandover({ issueKey }), /approved by override.*\n.*0%.*1 remaining/);
+  Date.now.mock.mockImplementation(() => snapshot.checkedAt + 25 * 3600_000);
+  await expectDecision('override', true);
+  const old = await agentHandover({ issueKey });
+  assert.match(old, /Recheck for current priorities/);
+  assert.doesNotMatch(old, /OPS-1|%/);
+  Date.now.mock.mockImplementation(() => snapshot.checkedAt + 8 * 86400_000);
+  assert.match(await agentHandover({ issueKey }), /out of date/);
+  await expectDecision('stale-check', false);
+});
+
+test('a real check ignores demo history and counts each group across the folding threshold', async () => {
+  const demo = await call('loadDemo');
+  site.groups.employee = [1, 2, 3, 4].map(n => ({ name: 'product-' + n + '-users' }));
+  const first = await call('runCheck', employee);
+  assert.equal(first.progress.remaining, 4);
+  assert.ok((await call('partialDemo', { snapshotId: demo.snapshot.id })).error);
+  site.groups.employee.pop();
+  const next = await call('runCheck', employee);
+  assert.deepEqual(next.progress, { resolved: 1, remaining: 3, added: 0, percent: 25 });
+});
+
+test('the advisor limits long lists and quotes multiline ticket data', async () => {
+  site.issues = Array.from({ length: 12 }, (_, i) => issue(i, 'First\nSecond'));
+  await call('runCheck', employee);
+  const advice = await agentHandover({ issueKey });
+  assert.match(advice, /2 more in the Last Day panel/);
+  assert.equal(advice.split('\n').filter(line => line.includes('Team lead')).length, 10);
+  assert.ok(advice.includes('First\\nSecond'));
 });

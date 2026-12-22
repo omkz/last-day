@@ -3,6 +3,7 @@ import ForgeReconciler, {
   Button,
   Heading,
   Lozenge,
+  ProgressBar,
   SectionMessage,
   Stack,
   Strong,
@@ -86,7 +87,7 @@ function IssuePanel({ issueKey }) {
   };
 
   if (!state) return <Text>{error || 'Loading offboarding check…'}</Text>;
-  const { verdict, snapshot, override } = state;
+  const { verdict, snapshot, override, progress } = state;
   const taskResults = state.results ?? [];
   const allCreated = taskResults.length > 0 && taskResults.every(result => result.ok);
   const [label, appearance] = stateLabel[verdict.state] ?? stateLabel['no-check'];
@@ -103,6 +104,17 @@ function IssuePanel({ issueKey }) {
         </SectionMessage>
       )}
       <Text>{statusText(verdict, override)}</Text>
+      {progress && (
+        <Stack space="space.050">
+          <Heading size="xsmall">{`Handover progress · ${progress.percent}%`}</Heading>
+          <ProgressBar ariaLabel="Handover progress" value={progress.percent / 100} />
+          <Text>{`${progress.resolved} resolved · ${progress.remaining} remaining (including ${progress.added} new)`}</Text>
+          <Text>Compared with the first complete check. Group memberships count individually.</Text>
+        </Stack>
+      )}
+      {verdict.blockers.length > 0 && !state.outOfDate && (
+        <Text>{`Ask Last Day in Rovo: What should we prioritize for ${issueKey}?`}</Text>
+      )}
       {groupBlockers(verdict.blockers).map(({ label, items }) => (
         <Stack key={label} space="space.050">
           <Heading size="xsmall">{`${label} (${items.length})`}</Heading>
@@ -165,6 +177,11 @@ function IssuePanel({ issueKey }) {
               onClick={() => call('runCheck', { accountId: snapshot.employee.accountId })}
             >
               {busy === 'runCheck' ? 'Checking…' : 'Recheck'}
+            </Button>
+          )}
+          {snapshot.demo && verdict.state === 'blocked' && progress?.resolved === 0 && (
+            <Button isDisabled={busy !== ''} onClick={() => call('partialDemo', { snapshotId: snapshot.id })}>
+              Simulate handing over 6 items
             </Button>
           )}
           {snapshot.demo && verdict.state === 'blocked' && (

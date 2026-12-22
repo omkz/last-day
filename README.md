@@ -21,8 +21,24 @@ ticket stays open and HR can create a sub-task to transfer that page.
 - **Record override** lets an authorized user accept outstanding items
   with a written reason. The decision applies only to that check, expires
   after seven days and remains visible in the audit log.
-- **Rovo** answers questions about the last check. It cannot change the
-  ticket or approve an override.
+- **Handover progress** compares the visible items on the latest check
+  with the first complete check for this employee and checker. A different
+  employee or checker starts a fresh comparison. Each group membership
+  counts separately even when the panel groups them into one row.
+- **Rovo Handover Advisor** suggests the next steps, teams and reasons
+  using the last check. It cannot change the ticket or approve an override.
+  Rules put missing checks first, then access and badges, page ownership,
+  open work and other equipment. Teams are suggestions, not assignments.
+  The advisor shows up to ten recommendations and flags any remaining items.
+
+Progress counts an original item as resolved when it disappears from a
+complete recheck. New items still open count towards the total. For example,
+if six of nine original items disappear and a new one appears, the panel
+shows 60% (six resolved and four remaining, including one new). Results
+depend on what the checker can see. Changes in visibility can affect the
+counts. An override never resolves an item. Progress is hidden for incomplete
+or outdated checks, empty comparisons and checks without room for history.
+After upgrading, run a fresh check to start tracking on an existing ticket.
 
 ## Quick tests
 
@@ -85,13 +101,17 @@ on an installed site writes to Jira.
    should still fail.
 3. In Rovo, select **Last Day** and ask “Can this offboarding close? HR-1”
    using your issue key. Compare the answer with the panel.
-4. Select **Simulate everything handed over**. Check that the panel and
+4. Select **Simulate handing over 6 items**. Expect 67% and three items
+   remaining. Ask Last Day in Rovo “What should we prioritize for HR-1?”
+   using your key. Look for finance access, the finance runbook and OPS-157.
+   Try closing the ticket while these three items remain. Expect a refusal.
+5. Select **Simulate everything handed over**. Check that the panel and
    Rovo now agree the ticket is clear. Try closing it again.
-5. Optional, on a second fresh issue, load the demo and select **Create
+6. Optional, on a second fresh issue, load the demo and select **Create
    missing sub-tasks**. Expect nine sub-tasks total. Record an override
    with a reason. The remaining items and approver should stay visible.
    Other Jira workflow rules may still prevent closing with open sub-tasks.
-6. For a real check, register a test laptop in **Apps > Last Day** with an
+7. For a real check, register a test laptop in **Apps > Last Day** with an
    authorized account. Select the same person by name on a new ticket and
    run **Check what they still hold**. Mark the laptop returned and click
    **Recheck**.
@@ -119,6 +139,7 @@ site. Follow the workflow setup above before testing the close rule.
 
 - `src/core/lastday.js` — the whole decision rule as pure functions:
   blocker evaluation, close verdict, override rules, task planning.
+- `src/core/handover.js` — progress comparisons and read-only priority rules.
   No Forge imports.
 - `src/adapters.js` — live reads as the signed-in user (groups, open
   issues, Confluence pages), sub-task creation, comments.

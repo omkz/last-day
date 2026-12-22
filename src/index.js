@@ -2,10 +2,12 @@
 // and the Rovo agent actions. All decisions come from src/core/lastday.js.
 import { randomUUID } from 'node:crypto';
 import ResolverModule from '@forge/resolver';
+import { advisorMessage, handoverProgress, partialDemoSnapshot, progressBaseline } from './core/handover.js';
 
 const Resolver = ResolverModule.default ?? ResolverModule;
 import {
   closeVerdict,
+  SNAPSHOT_MAX_AGE_MS,
   demoSnapshot,
   evaluateBlockers,
   makeOverride,
@@ -54,10 +56,17 @@ async function stateFor(issueKey) {
   // an upgraded demo ticket still clears and overrides against one snapshot.
   const realCheck = real && !real.demo ? real : null;
   const demoCheck = demo ?? (real?.demo ? real : null);
-  const snapshot = realCheck ?? demoCheck;
+  const saved = realCheck ?? demoCheck;
+  // Historical IDs and checker identity stay on the server.
+  const snapshot = saved ? { ...saved } : null;
+  if (snapshot) delete snapshot.baseline;
   const override = snapshot?.demo ? demoOverride : realOverride;
-  const verdict = closeVerdict({ snapshot, override, now: Date.now() });
-  return { snapshot, override, verdict, plan: snapshot ? taskPlan(snapshot) : [] };
+  const now = Date.now();
+  const verdict = closeVerdict({ snapshot, override, now });
+  // An approved override may outlive the 24-hour observation window.
+  const outOfDate = Boolean(snapshot && now - snapshot.checkedAt > SNAPSHOT_MAX_AGE_MS);
+  const progress = outOfDate ? null : handoverProgress(saved);
+  return { snapshot, override, verdict, progress, outOfDate, plan: snapshot ? taskPlan(snapshot) : [] };
 }
 
 const changedCheck = 'This check has changed. Reload the issue and review the new list before continuing.';
@@ -73,7 +82,7 @@ function defineIssueAction(name, action) {
     if (!canEdit && name !== 'getState') {
       return { error: 'You need permission to edit this issue to change the offboarding check.' };
     }
-    return { ...(await action({ payload, issue })), canEdit };
+    return { ...(await action({ payload, issue, checkedBy: context.accountId })), canEdit };
   });
 }
 
@@ -99,7 +108,7 @@ function limitSnapshotSize(snapshot) {
   }
 }
 
-defineIssueAction('runCheck', async ({ payload }) => {
+defineIssueAction('runCheck', async ({ payload, checkedBy }) => {
   const { issueKey, accountId } = payload;
   const employee = await fetchEmployee(accountId).catch(() => null);
   if (!employee) return { error: 'Could not verify the employee in Jira. Select a person and try again.' };
@@ -130,6 +139,11 @@ defineIssueAction('runCheck', async ({ payload }) => {
     sourceErrors,
   };
   limitSnapshotSize(snapshot);
+  const baseline = progressBaseline(snapshot, await getSnapshot(issueKey), checkedBy);
+  // Optional history must never truncate the check or affect the verdict.
+  if (baseline && Buffer.byteLength(JSON.stringify({ ...snapshot, baseline }), 'utf8') <= 235000) {
+    snapshot.baseline = baseline;
+  }
   await saveSnapshot(issueKey, snapshot);
   const me = await currentUser().catch(() => ({ displayName: 'unknown' }));
   await appendAudit({
@@ -149,6 +163,17 @@ defineIssueAction('loadDemo', async ({ payload }) => {
   const snapshot = { ...demoSnapshot(Date.now()), id: randomUUID() };
   await saveDemoSnapshot(payload.issueKey, snapshot);
   await appendAudit({ action: 'demo-loaded', issueKey: payload.issueKey, by: 'demo', detail: 'Fictional demo data loaded' });
+  return stateFor(payload.issueKey);
+});
+
+defineIssueAction('partialDemo', async ({ payload }) => {
+  const current = await stateFor(payload.issueKey);
+  if (!current.snapshot?.demo || current.snapshot.id !== payload.snapshotId
+      || current.verdict.state !== 'blocked' || current.progress?.resolved !== 0) {
+    return { error: changedCheck };
+  }
+  await saveDemoSnapshot(payload.issueKey, { ...partialDemoSnapshot(Date.now()), id: randomUUID() });
+  await appendAudit({ action: 'demo-partial', issueKey: payload.issueKey, by: 'demo', detail: 'Simulated handover of six items' });
   return stateFor(payload.issueKey);
 });
 
@@ -300,6 +325,13 @@ export async function validateClose(args) {
 }
 
 // --- Rovo agent actions (read-only) ------------------------------------------
+
+export async function agentHandover(payload) {
+  const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
+  if (!issueKey) return 'Tell me the offboarding issue key, for example OPS-123.';
+  if (!(await readableIssue(issueKey))) return accessError;
+  return advisorMessage(await stateFor(issueKey));
+}
 
 export async function agentBlockers(payload) {
   const issueKey = typeof payload?.issueKey === 'string' ? payload.issueKey.trim().toUpperCase() : '';
